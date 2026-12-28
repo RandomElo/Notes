@@ -1,7 +1,7 @@
 {
   "name": "@notes/desktop",
   "productName": "Notes",
-  "version": "0.27.0",
+  "version": "0.31.2",
   "private": true,
   "type": "module",
   "description": "Éditeur de notes local-first avec synchronisation SMB",
@@ -11,7 +11,7 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
-    "package": "electron-builder --linux AppImage",
+    "package": "electron-builder --linux AppImage ${NOTES_VERSION:+-c.extraMetadata.version=$NOTES_VERSION}",
     "package:dir": "electron-builder --linux dir",
     "test:e2e": "xvfb-run -a -s \"-screen 0 1920x1080x24\" playwright test"
   },

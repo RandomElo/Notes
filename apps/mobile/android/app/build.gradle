@@ -14,8 +14,9 @@ android {
         applicationId "fr.eloi.notes"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode majeure * 10000 + mineure * 100 + correctif
-        versionName versionDeNotes
+        // La version automatique (scripts/version-git.sh) passe par NOTES_VERSION et NOTES_VERSION_CODE.
+        versionCode = Integer.parseInt(System.getenv('NOTES_VERSION_CODE') ?: (majeure * 10000 + mineure * 100 + correctif).toString())
+        versionName = System.getenv('NOTES_VERSION') ?: versionDeNotes
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

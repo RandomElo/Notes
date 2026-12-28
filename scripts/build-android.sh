@@ -5,6 +5,7 @@
 set -euo pipefail
 
 racine="$(cd "$(dirname "$0")/.." && pwd)"
+eval "$(bash "$racine/scripts/version-git.sh")"
 mobile="$racine/apps/mobile"
 export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
 if [[ -z "${JAVA_HOME:-}" || ! -x "$JAVA_HOME/bin/javac" ]] || ! "$JAVA_HOME/bin/javac" -version 2>&1 | grep -q ' 21'; then
@@ -17,7 +18,7 @@ if [[ -z "${JAVA_HOME:-}" || ! -x "$JAVA_HOME/bin/javac" ]] || ! "$JAVA_HOME/bin
 fi
 [[ -f "$mobile/android/local.properties" ]] || echo "sdk.dir=$ANDROID_HOME" > "$mobile/android/local.properties"
 
-version="$(node -p "require('$mobile/package.json').version")"
+version="$NOTES_VERSION"
 (cd "$mobile" && npx vite build && npx cap sync android)
 (cd "$mobile/android" && ./gradlew --quiet assembleDebug)
 mkdir -p "$mobile/release"

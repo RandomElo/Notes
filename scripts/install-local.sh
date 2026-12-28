@@ -18,6 +18,7 @@ fi
 dossier="${demande:-${NOTES_DOSSIER_INSTALLATION:-$HOME/Applications}}"
 
 cd "$racine"
+eval "$(bash "$racine/scripts/version-git.sh")"
 npm run package
 
 mkdir -p "$dossier"
