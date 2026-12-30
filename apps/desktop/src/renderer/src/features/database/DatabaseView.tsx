@@ -117,9 +117,13 @@ export function DatabaseView({ chemin, signatureDesLignes, etats, lectureSeule, 
     largeur: number;
   } | null>(null);
 
+  // La dernière configuration demandée ou lue : deux clics rapprochés sur un en-tête partent bien l'un de l'autre.
+  const derniereConfig = useRef<BaseConfig | null>(null);
+
   const recharger = useCallback(async (): Promise<void> => {
     const lue = await api.lireBase({ chemin });
     if (lue.ok) {
+      derniereConfig.current = lue.config;
       definirBase({ config: lue.config, lignes: lue.lignes });
     } else {
       definirErreur(lue.erreur.message);
@@ -244,7 +248,10 @@ export function DatabaseView({ chemin, signatureDesLignes, etats, lectureSeule, 
     await recharger();
     return resultat.ok;
   };
-  const changerConfig = (config: BaseConfig): Promise<boolean> => ecrire(() => api.changerConfigDeBase({ chemin, config }));
+  const changerConfig = (config: BaseConfig): Promise<boolean> => {
+    derniereConfig.current = config;
+    return ecrire(() => api.changerConfigDeBase({ chemin, config }));
+  };
   const refuser = (message: string): Promise<boolean> => {
     definirErreur(message);
     return Promise.resolve(false);
@@ -637,12 +644,10 @@ export function DatabaseView({ chemin, signatureDesLignes, etats, lectureSeule, 
             <button
               type="button"
               disabled={lectureSeule}
-              onClick={() =>
-                void changerConfig({
-                  ...config,
-                  tri: triSuivant(config.tri, nom),
-                })
-              }
+              onClick={() => {
+                const actuelle = derniereConfig.current ?? config;
+                void changerConfig({ ...actuelle, tri: triSuivant(actuelle.tri, nom) });
+              }}
               title={trie === null ? 'Trier' : trie === 'croissant' ? 'Trié, croissant : cliquer pour décroissant' : 'Trié, décroissant : cliquer pour ne plus trier'}
               className="hover:bg-texte/10 focus-visible:bg-texte/20 flex min-w-0 flex-1 items-center gap-1 rounded px-1 text-left outline-0"
             >

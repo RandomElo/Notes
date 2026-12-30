@@ -45,7 +45,9 @@ test('une page devient une base : lignes, champs, valeurs, tri, tableau écrit d
 
   // Tri par priorité, décroissant : Vélo en premier ; le tri reste dans l'en-tête de la base.
   await base.getByRole('button', { name: 'Priorité', exact: true }).click();
-  await base.getByRole('button', { name: 'Priorité', exact: true }).click();
+  await expect(base.getByLabel('croissant', { exact: true })).toBeVisible();
+  // La flèche entre dans le nom du bouton.
+  await base.getByRole('button', { name: 'Priorité croissant', exact: true }).click();
   await expect(base.getByRole('row').nth(1)).toContainText('Vélo');
   expect(await readFile(join(vault, 'Projets', 'page.md'), 'utf8')).toContain('sort:\n    field: Priorité\n    order: desc');
 

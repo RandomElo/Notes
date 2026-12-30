@@ -148,6 +148,7 @@ test('fautes soulignées bloc par bloc, corrigées, ignorées ou ajoutées au di
 
   // Critère : un serveur lent ne ralentit pas la frappe. Chaque réponse met 1,5 s, la frappe reste au rythme du clavier.
   faux.delaiMs = 1_500;
+  await page.keyboard.press('End');
   await page.keyboard.press('Enter');
   const debut = Date.now();
   await taper(page, 'Une phrase tapée pendant que le serveur traîne, fesait compris.');
