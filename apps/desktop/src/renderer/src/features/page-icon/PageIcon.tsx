@@ -1,16 +1,7 @@
 import { natureDIcone } from '@notes/core';
-import { icons } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { adresseDImage } from '../images/image-url';
-
-/** Les icônes Lucide par leur nom sans tirets ni majuscules : `book-open`, `arrow-down-a-z` et `arrow-down-az` s'y retrouvent. */
-const parNom = new Map(Object.entries(icons as Record<string, LucideIcon>).map(([nom, composant]) => [nom.toLowerCase(), composant]));
-
-/** Le composant de l'icône Lucide écrite `book-open` dans le front-matter, ou null s'il n'existe pas. */
-export function composantLucide(nom: string): LucideIcon | null {
-  return parNom.get(nom.replace(/-/g, '').toLowerCase()) ?? null;
-}
+import { useIconeLucide } from './lucide-loader';
 
 interface PageIconProps {
   /** Valeur brute de la clé `icon` du front-matter. */
@@ -30,6 +21,7 @@ interface PageIconProps {
  */
 export function PageIcon({ icone, chemin, className = '', defaut = null }: PageIconProps) {
   const nature = natureDIcone(icone);
+  const Icone = useIconeLucide(nature?.genre === 'lucide' ? nature.nom : null);
   const conteneur = `inline-flex shrink-0 items-center justify-center leading-none ${className}`;
   if (nature?.genre === 'emoji') {
     return (
@@ -38,15 +30,12 @@ export function PageIcon({ icone, chemin, className = '', defaut = null }: PageI
       </span>
     );
   }
-  if (nature?.genre === 'lucide') {
-    const Icone = composantLucide(nature.nom);
-    if (Icone !== null) {
-      return (
-        <span className={conteneur} aria-hidden="true">
-          <Icone className="size-[1em]" />
-        </span>
-      );
-    }
+  if (Icone !== null) {
+    return (
+      <span className={conteneur} aria-hidden="true">
+        <Icone className="size-[1em]" />
+      </span>
+    );
   }
   if (nature?.genre === 'image') {
     const adresse = adresseDImage(chemin, nature.src);

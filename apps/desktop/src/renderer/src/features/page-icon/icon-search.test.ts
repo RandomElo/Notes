@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { chercherEmojis, emojis } from '@notes/ui/emoji';
 import { motsFrancais } from './lucide-fr';
 import { chercherIcones, nomsLucide } from './lucide-search';
-import { composantLucide } from './PageIcon';
+import { chargerLesIcones, composantLucide } from './lucide-loader';
 
 describe('recherche d’emojis en français', () => {
   it('trouve par le nom et par les mots-clés, sans accents', () => {
@@ -15,7 +15,8 @@ describe('recherche d’emojis en français', () => {
 });
 
 describe('recherche d’icônes Lucide', () => {
-  it('connaît les noms en kebab-case, chacun retrouvant son composant', () => {
+  it('connaît les noms en kebab-case, chacun retrouvant son composant', async () => {
+    await chargerLesIcones();
     expect(nomsLucide).toContain('book-open');
     expect(nomsLucide).toContain('heading-1');
     expect(nomsLucide.every((nom) => composantLucide(nom) !== null)).toBe(true);

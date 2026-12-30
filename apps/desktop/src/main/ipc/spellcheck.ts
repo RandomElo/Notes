@@ -4,7 +4,7 @@ import type { SpellcheckState, SpellIssue } from '../../shared/ipc-contract';
 import { verifierDemande, verifierTexte } from '../languagetool/client';
 import type { SpellcheckService } from '../languagetool/spellcheck-service';
 import type { VaultService } from '../vault/vault-service';
-import { champs } from './vault';
+import { champs } from './validation';
 
 export interface SpellcheckHandlersDependencies {
   correction: Pick<SpellcheckService, 'etat' | 'installer' | 'annulerInstallation' | 'desinstaller' | 'relancer' | 'chercherMiseAJour' | 'adresse' | 'signalerEchec'>;

@@ -4,7 +4,7 @@ import type { ExportImageResult, ExportRequest, ExportResult, PageMargins, Paper
 import type { PdfSettings } from '../export/pdf';
 import { creerArchive, estCheminDArchive } from '../export/zip';
 import type { ArchiveEntry } from '../export/zip';
-import { champs } from './vault';
+import { champs } from './validation';
 
 /** Ce que chaque format écrit : extension et nom du filtre de la boîte « Enregistrer sous ». */
 const formats = {

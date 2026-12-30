@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error node:crypto n'est pas typé dans core : il sert seulement de référence au test.
+// Le test compare au calcul de Node : il ne part pas dans le paquet.
+// eslint-disable-next-line no-restricted-imports
 import { createHash } from 'node:crypto';
 import { versOctets } from '../fs/utf8';
 import { sha256 } from './hash';

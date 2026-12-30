@@ -1,6 +1,7 @@
 import { verifierCheminRelatif } from '../fs/paths';
 import { lireReglagesIa, reglagesIaParDefaut } from './ai-settings';
 import type { AiSettings } from './ai-settings';
+import { controles } from '../fs/control-chars';
 
 /**
  * Réglages locaux de l'application (un fichier par appareil, jamais
@@ -38,10 +39,7 @@ export type NasSettingsValidation =
 export const reglagesParDefaut: Settings = { nas: null, vaultLocal: null, appareil: null, ia: reglagesIaParDefaut, memosMasques: null };
 
 const hoteValide = /^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$/;
-// eslint-disable-next-line no-control-regex
-const partageInterdit = /[\\/:*?"<>|\u0000-\u001f]/;
-// eslint-disable-next-line no-control-regex
-const controle = /[\u0000-\u001f]/;
+const partageInterdit = /[\\/:*?"<>|]/;
 
 /** Nom d'hôte ou adresse IPv4, sans chemin ni préfixe SMB. */
 export function estHoteValide(valeur: string): boolean {
@@ -69,10 +67,10 @@ export function validerReglagesNas(valeur: unknown): NasSettingsValidation {
   if (!hoteValide.test(reglages.hote)) {
     erreurs.hote = "Indique un nom d'hôte ou une adresse IP, sans « \\\\ » ni « / ».";
   }
-  if (reglages.partage === '' || reglages.partage.length > 80 || partageInterdit.test(reglages.partage)) {
+  if (reglages.partage === '' || reglages.partage.length > 80 || partageInterdit.test(reglages.partage) || controles.test(reglages.partage)) {
     erreurs.partage = 'Indique le nom du partage seul, sans « \\ » ni « / ».';
   }
-  if (reglages.utilisateur === '' || reglages.utilisateur.length > 256 || controle.test(reglages.utilisateur)) {
+  if (reglages.utilisateur === '' || reglages.utilisateur.length > 256 || controles.test(reglages.utilisateur)) {
     erreurs.utilisateur = "Indique le nom d'utilisateur du NAS.";
   }
   if (reglages.dossierVault !== '') {
@@ -87,8 +85,7 @@ export function validerReglagesNas(valeur: unknown): NasSettingsValidation {
 
 /** Vrai pour un chemin absolu Unix utilisable comme dossier de vault. */
 export function estCheminAbsolu(valeur: unknown): valeur is string {
-  // eslint-disable-next-line no-control-regex
-  return typeof valeur === 'string' && valeur.startsWith('/') && valeur.length <= 4096 && !/[\u0000-\u001f]/.test(valeur);
+  return typeof valeur === 'string' && valeur.startsWith('/') && valeur.length <= 4096 && !controles.test(valeur);
 }
 
 /**

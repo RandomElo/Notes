@@ -1,10 +1,11 @@
 import { renommerMentions } from '@notes/document';
-import { LocalFsError, VaultError, enregistrerLargeursDesTableaux, ajouterIconeImage, changerIcone, changerMode, chargerPage, mentionsCassees, pagesQuiMentionnent, reecrireCorps, creerPage, ecarterConflitDOrdre, prendreConflitDOrdre, lireConflit, lireConflitDOrdre, listerConflits, resoudreConflit, deplacerPage, deplacerPages, dupliquerPage, supprimerPageVide, enregistrerCorps, importer, lireArbre, lireContenu, renommerPage, verifierCheminRelatif } from '@notes/core';
+import { enregistrerLargeursDesTableaux, ajouterIconeImage, changerIcone, changerMode, chargerPage, mentionsCassees, pagesQuiMentionnent, reecrireCorps, creerPage, ecarterConflitDOrdre, prendreConflitDOrdre, lireConflit, lireConflitDOrdre, listerConflits, resoudreConflit, deplacerPage, deplacerPages, dupliquerPage, supprimerPageVide, enregistrerCorps, importer, lireArbre, lireContenu, renommerPage } from '@notes/core';
 import type { BrokenMention, OrderConflict, PageLocation, TreeNode, VaultContext } from '@notes/core';
 import type { ConflictReadResult, PageReadResult, PageSaveResult, TrashActionResult, VaultFailure, VaultOperationResult, VaultState } from '../../shared/ipc-contract';
 import { creerFileDAttente } from '../vault/serial-queue';
 import type { SerialQueue } from '../vault/serial-queue';
 import type { VaultService } from '../vault/vault-service';
+import { champs, estChemin, requeteInvalide, versErreur } from './validation';
 
 export interface VaultHandlersDependencies {
   vault: VaultService;
@@ -314,14 +315,6 @@ async function definir(vault: VaultService, dossier: string): Promise<EchecOuEta
   }
 }
 
-export function champs(demande: unknown): Record<string, unknown> {
-  return typeof demande === 'object' && demande !== null ? (demande as Record<string, unknown>) : {};
-}
-
-export function estChemin(valeur: unknown): valeur is string {
-  return typeof valeur === 'string' && verifierCheminRelatif(valeur) === null;
-}
-
 /** Un parent est un chemin valide, ou la chaîne vide pour la racine du vault. */
 function estParent(valeur: unknown): valeur is string {
   return valeur === '' || estChemin(valeur);
@@ -331,13 +324,3 @@ function estIndex(valeur: unknown): valeur is number | undefined {
   return valeur === undefined || (typeof valeur === 'number' && Number.isInteger(valeur) && valeur >= 0 && valeur < 1_000_000);
 }
 
-export function requeteInvalide(): VaultFailure {
-  return { ok: false, erreur: { code: 'requete_invalide', message: 'Demande invalide.' } };
-}
-
-export function versErreur(erreur: unknown): VaultFailure['erreur'] {
-  if (erreur instanceof VaultError || erreur instanceof LocalFsError) {
-    return { code: erreur.code, message: erreur.message };
-  }
-  return { code: 'interne', message: 'Erreur inattendue.' };
-}

@@ -8,7 +8,7 @@ import type { VaultService } from '../vault/vault-service';
 import { estWav } from '../whisper/client';
 import { caracteresProbables, dureeDeTranscription, dureeDuWav } from '../whisper/timing';
 import type { WhisperService } from '../whisper/whisper-service';
-import { champs } from './vault';
+import { champs } from './validation';
 
 export interface MemosHandlersDependencies {
   vault: VaultService;

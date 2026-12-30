@@ -86,7 +86,8 @@ export async function fenetres(application: ElectronApplication): Promise<{ titr
 export async function fermer({ application, page }: Session): Promise<void> {
   // Fermer la fenêtre quitte Notes.
   const fin = application.waitForEvent('close');
-  await page.getByRole('button', { name: 'Fermer', exact: true }).click();
+  // La fenêtre peut disparaître avant que le clic ne rende la main : c'est la fermeture qui compte.
+  await page.getByRole('button', { name: 'Fermer', exact: true }).click().catch(() => undefined);
   await fin;
 }
 

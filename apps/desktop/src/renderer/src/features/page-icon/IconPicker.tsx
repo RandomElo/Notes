@@ -3,8 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { chercherEmojis } from '@notes/ui/emoji';
 import { ImageIconEditor } from './ImageIconEditor';
-import { chercherIcones } from './lucide-search';
-import { composantLucide } from './PageIcon';
+import { chargerLesIcones, composantLucide } from './lucide-loader';
 
 /** Ce que l'utilisateur choisit : une valeur de la clé `icon` (null pour retirer), ou une image recadrée. */
 export type IconChoice = { genre: 'valeur'; icone: string | null } | { genre: 'image'; octets: Uint8Array };
@@ -42,18 +41,23 @@ export function IconPicker({ icone, x, y, surChoix, surFermeture }: IconPickerPr
   const boite = useRef<HTMLDivElement>(null);
   const recherche = useRef<HTMLInputElement>(null);
   const grille = useRef<HTMLDivElement>(null);
+  // La recherche d'icônes et leurs dessins arrivent juste après l'ouverture : la saisie, elle, est prête tout de suite.
+  const [chercherIcones, definirRechercheDIcones] = useState<((requete: string) => string[]) | null>(null);
+  useEffect(() => {
+    void Promise.all([import('./lucide-search'), chargerLesIcones()]).then(([module]) => definirRechercheDIcones(() => module.chercherIcones));
+  }, []);
 
   const elements = useMemo<{ valeur: string; libelle: string }[]>(() => {
     if (onglet === 'emoji') {
       return chercherEmojis(requete).map((entree) => ({ valeur: entree.emoji, libelle: entree.libelle }));
     }
     if (onglet === 'lucide') {
-      return chercherIcones(requete)
+      return (chercherIcones?.(requete) ?? [])
         .slice(0, maxIcones)
         .map((nom) => ({ valeur: nom, libelle: nom }));
     }
     return [];
-  }, [onglet, requete]);
+  }, [onglet, requete, chercherIcones]);
   const rangValide = Math.min(rang, Math.max(0, elements.length - 1));
 
   useEffect(() => definirRang(0), [onglet, requete]);

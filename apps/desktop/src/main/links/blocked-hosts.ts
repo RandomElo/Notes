@@ -4,9 +4,19 @@
  * local (les noms en `.home`) reste permis.
  */
 
+const permisEnEssai = new Set<string>();
+
+/** Les essais de bout en bout servent leurs pages depuis le poste lui-même : jamais appelé par l'application installée. */
+export function permettreEnEssai(hote: string): void {
+  permisEnEssai.add(hote);
+}
+
 /** `hote` tel que rendu par `new URL(...).hostname` (IPv4 normalisée, IPv6 entre crochets). */
 export function hoteInterdit(hote: string): boolean {
   const nom = hote.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  if (permisEnEssai.has(nom)) {
+    return false;
+  }
   if (nom === 'localhost' || nom.endsWith('.localhost')) {
     return true;
   }

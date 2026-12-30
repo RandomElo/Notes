@@ -1,6 +1,7 @@
 import { estSauvegardeDeConflit } from '../sync/conflict';
 import { VaultError } from './context';
 import type { VaultContext } from './context';
+import { controlesOuEffacement } from '../fs/control-chars';
 
 /**
  * Dictionnaire personnel de la correction orthographique (docs/spec/correction.md) : un mot
@@ -25,8 +26,7 @@ export function motsDuDictionnaire(texte: string): string[] {
 /** Le mot tel qu'il sera écrit, ou null s'il n'est pas acceptable (vide, trop long, sur plusieurs lignes). */
 export function motValide(mot: string): string | null {
   const nettoye = mot.trim();
-  // eslint-disable-next-line no-control-regex
-  return nettoye === '' || nettoye.length > longueurMaxDUnMot || nettoye.startsWith('#') || /[\u0000-\u001f\u007f]/.test(nettoye) ? null : nettoye;
+  return nettoye === '' || nettoye.length > longueurMaxDUnMot || nettoye.startsWith('#') || controlesOuEffacement.test(nettoye) ? null : nettoye;
 }
 
 /** Lignes d'un fichier de liste et de ses versions mises de côté par la sync (`nom.conflit-[date].txt`) : aucune ligne ajoutée n'est perdue. */

@@ -9,10 +9,11 @@ import { creerHandlersNas } from './nas';
 
 const saisie = { hote: '192.0.2.10', partage: 'partage', utilisateur: 'utilisateur', dossierVault: 'Notes' };
 
-async function monter(trousseau = true) {
+async function monter(trousseau = true, oublierIdentite?: () => Promise<void>) {
   const dossier = await mkdtemp(join(tmpdir(), 'notes-ipc-'));
   const recus: CompanionCredentials[] = [];
   const handlers = creerHandlersNas({
+    ...(oublierIdentite === undefined ? {} : { oublierIdentite }),
     reglages: new SettingsStore(join(dossier, 'settings.json')),
     secrets: new SecretStore(join(dossier, 'secrets.enc'), {
       disponible: () => trousseau,
@@ -81,5 +82,12 @@ describe('handlers nas', () => {
     expect((await handlers.oublierMotDePasse()).motDePasse).toBe('absent');
     expect(await handlers.tester()).toMatchObject({ ok: false, erreur: { code: 'configuration' } });
     expect(recus).toEqual([]);
+  });
+
+  it('oublie aussi le NAS reconnu quand on oublie le mot de passe', async () => {
+    let oublis = 0;
+    const { handlers } = await monter(true, async () => void oublis++);
+    await handlers.oublierMotDePasse();
+    expect(oublis).toBe(1);
   });
 });

@@ -374,6 +374,11 @@ test('un fichier Markdown déposé devient une sous-page, images comprises, ou s
   const { page, vault } = session;
   await ouvrirPage(page, 'Bienvenue');
 
+  // Le main ne lit que les fichiers désignés par l'utilisateur : ceux-ci le sont comme par un dépôt ou le sélecteur.
+  await page.evaluate("document.body.appendChild(Object.assign(document.createElement('input'), { type: 'file', multiple: true, id: 'essai-depot' }))");
+  await page.locator('#essai-depot').setInputFiles([fichier, join(dehors, 'secret.png')]);
+  await page.evaluate("const champ = document.getElementById('essai-depot'); [...champ.files].forEach((f) => window.notes.cheminDuFichier(f)); champ.remove()");
+
   type Depot = { ok: boolean; pages?: { chemin: string }[]; markdown?: string };
   const creer = await page.evaluate((chemin) => (globalThis as unknown as { notes: { creerPagesDepuisMarkdown: (d: unknown) => Promise<Depot> } }).notes.creerPagesDepuisMarkdown({ fichiers: [chemin], parent: 'Bienvenue' }), fichier);
   expect(creer.ok).toBe(true);

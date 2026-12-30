@@ -2,6 +2,7 @@ import { app, ipcMain, shell } from 'electron';
 import { join } from 'node:path';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import { canaux } from '../../shared/ipc-contract';
+import type { InvokeChannel } from '../../shared/ipc-contract';
 import type { DesignatedFiles } from '../security/designated-files';
 import type { AiService } from '../ai/ai-service';
 import type { creerHandlersExport } from './export';
@@ -80,157 +81,163 @@ export function enregistrerCanaux({ nas, vault, depot, fenetre, theme, sync, ima
     }
   });
 
-  brancher(canaux.version, () => app.getVersion());
+  // Le compilateur exige un handler pour chaque canal du contrat, et n'en admet aucun autre.
+  const handlers: Record<InvokeChannel, (...arguments_: never[]) => unknown> = {
+    version: () => app.getVersion(),
 
-  brancher(canaux.reduireFenetre, () => fenetre.reduire());
-  brancher(canaux.basculerAgrandissementFenetre, () => fenetre.basculerAgrandissement());
-  brancher(canaux.fermerFenetre, () => fenetre.fermer());
-  brancher(canaux.fenetreEstAgrandie, () => fenetre.estAgrandie());
-  brancher(canaux.confirmerFermeture, () => fenetre.confirmerFermeture());
+    reduireFenetre: () => fenetre.reduire(),
+    basculerAgrandissementFenetre: () => fenetre.basculerAgrandissement(),
+    fermerFenetre: () => fenetre.fermer(),
+    fenetreEstAgrandie: () => fenetre.estAgrandie(),
+    confirmerFermeture: () => fenetre.confirmerFermeture(),
 
-  brancher(canaux.lireEtatNas, () => nas.lireEtat());
-  brancher(canaux.enregistrerNas, (saisie) => nas.enregistrer(saisie));
-  brancher(canaux.oublierMotDePasse, () => nas.oublierMotDePasse());
-  brancher(canaux.testerConnexion, () => nas.tester());
+    lireEtatNas: () => nas.lireEtat(),
+    enregistrerNas: (saisie) => nas.enregistrer(saisie),
+    oublierMotDePasse: () => nas.oublierMotDePasse(),
+    testerConnexion: () => nas.tester(),
 
-  brancher(canaux.etatVault, () => vault.etat());
-  brancher(canaux.choisirDossierVault, () => vault.choisirDossier());
-  brancher(canaux.utiliserDossierPropose, () => vault.utiliserDossierPropose());
-  brancher(canaux.lireArbre, () => vault.lireArbre());
-  brancher(canaux.creerPage, (demande) => vault.creerPage(demande));
-  brancher(canaux.renommerPage, (demande) => vault.renommerPage(demande));
-  brancher(canaux.listerMentionsCassees, () => vault.listerMentionsCassees());
-  brancher(canaux.changerIcone, (demande) => vault.changerIcone(demande));
-  brancher(canaux.changerMode, (demande) => vault.changerMode(demande));
-  brancher(canaux.lireBase, (demande) => base.lire(demande));
-  brancher(canaux.changerConfigDeBase, (demande) => base.changerConfig(demande));
-  brancher(canaux.changerValeurDeBase, (demande) => base.changerValeur(demande));
-  brancher(canaux.renommerChampDeBase, (demande) => base.renommerChamp(demande));
-  brancher(canaux.renommerChoixDeBase, (demande) => base.renommerChoix(demande));
-  brancher(canaux.retirerChoixDeBase, (demande) => base.retirerChoix(demande));
-  brancher(canaux.ajouterIconeImage, (demande) => vault.ajouterIconeImage(demande));
-  brancher(canaux.deplacerPage, (demande) => vault.deplacerPage(demande));
-  brancher(canaux.deplacerPages, (demande) => vault.deplacerPages(demande));
-  brancher(canaux.dupliquerPage, (demande) => vault.dupliquerPage(demande));
-  brancher(canaux.supprimerPageVide, (demande) => vault.supprimerPageVide(demande));
-  brancher(canaux.importer, (demande) => vault.importer(demande));
-  brancher(canaux.lirePage, (demande) => vault.lirePage(demande));
-  brancher(canaux.enregistrerPage, (demande) => vault.enregistrerPage(demande));
-  brancher(canaux.enregistrerLargeursDesTableaux, (demande) => vault.enregistrerLargeursDesTableaux(demande));
-  brancher(canaux.creerPagesDepuisMarkdown, (demande) => depot.creerPages(demande));
-  brancher(canaux.markdownAAjouter, (demande) => depot.texteAAjouter(demande));
-  brancher(canaux.listerConflits, (demande) => vault.listerConflits(demande));
-  brancher(canaux.lireConflit, (demande) => vault.lireConflit(demande));
-  brancher(canaux.resoudreConflit, (demande) => vault.resoudreConflit(demande));
-  brancher(canaux.ecarterConflitDOrdre, (demande) => vault.ecarterConflitDOrdre(demande));
-  brancher(canaux.prendreConflitDOrdre, (demande) => vault.prendreConflitDOrdre(demande));
-  brancher(canaux.lireConflitDOrdre, (demande) => vault.lireConflitDOrdre(demande));
+    etatVault: () => vault.etat(),
+    choisirDossierVault: () => vault.choisirDossier(),
+    utiliserDossierPropose: () => vault.utiliserDossierPropose(),
+    lireArbre: () => vault.lireArbre(),
+    creerPage: (demande) => vault.creerPage(demande),
+    renommerPage: (demande) => vault.renommerPage(demande),
+    listerMentionsCassees: () => vault.listerMentionsCassees(),
+    changerIcone: (demande) => vault.changerIcone(demande),
+    changerMode: (demande) => vault.changerMode(demande),
+    lireBase: (demande) => base.lire(demande),
+    changerConfigDeBase: (demande) => base.changerConfig(demande),
+    changerValeurDeBase: (demande) => base.changerValeur(demande),
+    renommerChampDeBase: (demande) => base.renommerChamp(demande),
+    renommerChoixDeBase: (demande) => base.renommerChoix(demande),
+    retirerChoixDeBase: (demande) => base.retirerChoix(demande),
+    ajouterIconeImage: (demande) => vault.ajouterIconeImage(demande),
+    deplacerPage: (demande) => vault.deplacerPage(demande),
+    deplacerPages: (demande) => vault.deplacerPages(demande),
+    dupliquerPage: (demande) => vault.dupliquerPage(demande),
+    supprimerPageVide: (demande) => vault.supprimerPageVide(demande),
+    importer: (demande) => vault.importer(demande),
+    lirePage: (demande) => vault.lirePage(demande),
+    enregistrerPage: (demande) => vault.enregistrerPage(demande),
+    enregistrerLargeursDesTableaux: (demande) => vault.enregistrerLargeursDesTableaux(demande),
+    creerPagesDepuisMarkdown: (demande) => depot.creerPages(demande),
+    markdownAAjouter: (demande) => depot.texteAAjouter(demande),
+    listerConflits: (demande) => vault.listerConflits(demande),
+    lireConflit: (demande) => vault.lireConflit(demande),
+    resoudreConflit: (demande) => vault.resoudreConflit(demande),
+    ecarterConflitDOrdre: (demande) => vault.ecarterConflitDOrdre(demande),
+    prendreConflitDOrdre: (demande) => vault.prendreConflitDOrdre(demande),
+    lireConflitDOrdre: (demande) => vault.lireConflitDOrdre(demande),
 
-  brancher(canaux.lireTheme, () => theme.lire());
-  brancher(canaux.creerTheme, () => theme.creer());
-  brancher(canaux.ouvrirTheme, () => theme.ouvrir());
-  brancher(canaux.enregistrerTheme, (recu) => theme.enregistrer(recu));
+    lireTheme: () => theme.lire(),
+    creerTheme: () => theme.creer(),
+    ouvrirTheme: () => theme.ouvrir(),
+    enregistrerTheme: (recu) => theme.enregistrer(recu),
 
-  brancher(canaux.lireEtatSync, () => sync.lireEtat());
-  brancher(canaux.synchroniserMaintenant, () => sync.synchroniser());
-  brancher(canaux.etatVerrou, (demande) => sync.etatVerrou(demande));
-  brancher(canaux.prendreVerrou, (demande) => sync.prendreVerrou(demande));
-  brancher(canaux.quitterPage, (demande) => sync.quitterPage(demande));
-  brancher(canaux.montrerFichier, (demande) => sync.montrerFichier(demande));
-  brancher(canaux.pagesEnAttente, (demande) => sync.pagesEnAttente(demande));
+    lireEtatSync: () => sync.lireEtat(),
+    synchroniserMaintenant: () => sync.synchroniser(),
+    etatVerrou: (demande) => sync.etatVerrou(demande),
+    prendreVerrou: (demande) => sync.prendreVerrou(demande),
+    quitterPage: (demande) => sync.quitterPage(demande),
+    montrerFichier: (demande) => sync.montrerFichier(demande),
+    pagesEnAttente: (demande) => sync.pagesEnAttente(demande),
 
-  brancher(canaux.quitterNotes, () => lancement.quitter());
-  brancher(canaux.relancerNotes, () => lancement.relancer());
-  brancher(canaux.miseAJourEnAttente, () => lancement.miseAJourEnAttente());
-  brancher(canaux.prendrePageDemandee, () => lancement.prendrePage());
-  brancher(canaux.ouvrirBarreDeRecherche, () => lancement.barreDeRecherche());
-  brancher(canaux.choisirArchivesNotion, () => notion.choisir());
-  brancher(canaux.analyserNotion, (demande) => notion.analyser(demande));
-  brancher(canaux.importerNotion, (demande) => notion.importer(demande));
-  brancher(canaux.apercuNotion, (demande) => notion.apercu(demande));
-  brancher(canaux.abandonnerNotion, () => notion.abandonner());
-  brancher(canaux.signalerErreur, (erreur) => {
-    const recue = erreurRecue(erreur);
-    if (recue !== null) {
-      journal.noter(recue);
-    }
-  });
+    quitterNotes: () => lancement.quitter(),
+    relancerNotes: () => lancement.relancer(),
+    miseAJourEnAttente: () => lancement.miseAJourEnAttente(),
+    prendrePageDemandee: () => lancement.prendrePage(),
+    ouvrirBarreDeRecherche: () => lancement.barreDeRecherche(),
+    choisirArchivesNotion: () => notion.choisir(),
+    analyserNotion: (demande) => notion.analyser(demande),
+    importerNotion: (demande) => notion.importer(demande),
+    apercuNotion: (demande) => notion.apercu(demande),
+    abandonnerNotion: () => notion.abandonner(),
+    signalerErreur: (erreur) => {
+      const recue = erreurRecue(erreur);
+      if (recue !== null) {
+        journal.noter(recue);
+      }
+    },
 
-  brancher(canaux.capturerPourRapport, (demande) => {
-    const moment = (demande as { moment?: unknown } | null)?.moment;
-    return moment === 'debut' || moment === 'fin' ? rapport.capturer(moment) : undefined;
-  });
-  brancher(canaux.abandonnerRapport, () => rapport.abandonner());
-  brancher(canaux.ecrireRapport, (recu) => {
-    const lu = rapportRecu(recu);
-    return lu === null ? { ok: false, message: 'Le rapport est mal formé ou trop gros.' } : rapport.ecrire(lu);
-  });
-  brancher(canaux.montrerRapport, () => {
-    const dossier = rapport.dernierDossier();
-    if (dossier === null) {
-      return false;
-    }
-    shell.showItemInFolder(join(dossier, 'rapport.md'));
-    return true;
-  });
+    capturerPourRapport: (demande) => {
+      const moment = (demande as { moment?: unknown } | null)?.moment;
+      return moment === 'debut' || moment === 'fin' ? rapport.capturer(moment) : undefined;
+    },
+    abandonnerRapport: () => rapport.abandonner(),
+    ecrireRapport: (recu) => {
+      const lu = rapportRecu(recu);
+      return lu === null ? { ok: false, message: 'Le rapport est mal formé ou trop gros.' } : rapport.ecrire(lu);
+    },
+    montrerRapport: () => {
+      const dossier = rapport.dernierDossier();
+      if (dossier === null) {
+        return false;
+      }
+      shell.showItemInFolder(join(dossier, 'rapport.md'));
+      return true;
+    },
 
-  brancher(canaux.choisirImages, () => images.choisir());
-  brancher(canaux.ajouterImage, (demande) => images.ajouter(demande));
-  brancher(canaux.telechargerImage, (demande) => images.telecharger(demande));
-  brancher(canaux.listerImagesAConvertir, () => images.aConvertir());
-  brancher(canaux.lireImage, (demande) => images.lire(demande));
-  brancher(canaux.convertirImage, (demande) => images.convertir(demande));
-  brancher(canaux.listerFichiersInutilises, () => images.inutilises());
-  brancher(canaux.retirerLeFond, (demande) => images.retirerLeFond(demande));
-  brancher(canaux.copierImage, (demande) => images.copier(demande));
-  brancher(canaux.ouvrirPdf, (demande) => images.ouvrirPdf(demande));
-  brancher(canaux.apercuDuSite, (demande) => liens.apercuDuSite(demande));
-  brancher(canaux.enregistrerFavicon, (demande) => liens.enregistrerFavicon(demande));
+    choisirImages: () => images.choisir(),
+    ajouterImage: (demande) => images.ajouter(demande),
+    telechargerImage: (demande) => images.telecharger(demande),
+    listerImagesAConvertir: () => images.aConvertir(),
+    lireImage: (demande) => images.lire(demande),
+    convertirImage: (demande) => images.convertir(demande),
+    listerFichiersInutilises: () => images.inutilises(),
+    retirerLeFond: (demande) => images.retirerLeFond(demande),
+    copierImage: (demande) => images.copier(demande),
+    ouvrirPdf: (demande) => images.ouvrirPdf(demande),
+    apercuDuSite: (demande) => liens.apercuDuSite(demande),
+    enregistrerFavicon: (demande) => liens.enregistrerFavicon(demande),
 
-  brancher(canaux.exporter, (demande) => exports.exporter(demande));
-  brancher(canaux.montrerExport, (demande) => exports.montrer(demande));
-  brancher(canaux.lireImageDExport, (demande) => exports.lireImage(demande));
+    exporter: (demande) => exports.exporter(demande),
+    montrerExport: (demande) => exports.montrer(demande),
+    lireImageDExport: (demande) => exports.lireImage(demande),
 
-  brancher(canaux.mettreALaCorbeille, (demande) => corbeille.mettre(demande));
-  brancher(canaux.mettreFichierJointALaCorbeille, (demande) => corbeille.mettreFichierJoint(demande));
-  brancher(canaux.listerCorbeille, () => corbeille.lister());
-  brancher(canaux.apercuCorbeille, (demande) => corbeille.apercu(demande));
-  brancher(canaux.restaurerDeLaCorbeille, (demande) => corbeille.restaurer(demande));
-  brancher(canaux.supprimerDeLaCorbeille, (demande) => corbeille.supprimer(demande));
-  brancher(canaux.viderCorbeille, () => corbeille.vider());
+    mettreALaCorbeille: (demande) => corbeille.mettre(demande),
+    mettreFichierJointALaCorbeille: (demande) => corbeille.mettreFichierJoint(demande),
+    listerCorbeille: () => corbeille.lister(),
+    apercuCorbeille: (demande) => corbeille.apercu(demande),
+    restaurerDeLaCorbeille: (demande) => corbeille.restaurer(demande),
+    supprimerDeLaCorbeille: (demande) => corbeille.supprimer(demande),
+    viderCorbeille: () => corbeille.vider(),
 
-  brancher(canaux.etatCorrection, () => correction.etat());
-  brancher(canaux.installerCorrection, () => correction.installer());
-  brancher(canaux.annulerInstallationCorrection, () => correction.annuler());
-  brancher(canaux.desinstallerCorrection, () => correction.desinstaller());
-  brancher(canaux.relancerCorrection, () => correction.relancer());
-  brancher(canaux.chercherMiseAJourCorrection, () => correction.chercherMiseAJour());
-  brancher(canaux.verifierOrthographe, (demande) => correction.verifier(demande));
-  brancher(canaux.lireDictionnaire, () => correction.lireDictionnaire());
-  brancher(canaux.ajouterAuDictionnaire, (demande) => correction.ajouterAuDictionnaire(demande));
-  brancher(canaux.lireIgnores, () => correction.lireIgnores());
-  brancher(canaux.ignorerRemarque, (demande) => correction.ignorer(demande));
+    etatCorrection: () => correction.etat(),
+    installerCorrection: () => correction.installer(),
+    annulerInstallationCorrection: () => correction.annuler(),
+    desinstallerCorrection: () => correction.desinstaller(),
+    relancerCorrection: () => correction.relancer(),
+    chercherMiseAJourCorrection: () => correction.chercherMiseAJour(),
+    verifierOrthographe: (demande) => correction.verifier(demande),
+    lireDictionnaire: () => correction.lireDictionnaire(),
+    ajouterAuDictionnaire: (demande) => correction.ajouterAuDictionnaire(demande),
+    lireIgnores: () => correction.lireIgnores(),
+    ignorerRemarque: (demande) => correction.ignorer(demande),
 
-  brancher(canaux.etatIa, () => ia.etat());
-  brancher(canaux.enregistrerReglagesIa, (reglages) => ia.enregistrerReglages(reglages));
-  brancher(canaux.consigneIa, (demande) => ia.consigne(demande));
-  brancher(canaux.estimerIa, (demande) => ia.estimer(demande));
-  brancher(canaux.lancerIa, (demande) => ia.lancer(demande));
-  brancher(canaux.annulerIa, () => ia.annuler());
-  brancher(canaux.historiqueIa, () => ia.lireHistorique());
+    etatIa: () => ia.etat(),
+    enregistrerReglagesIa: (reglages) => ia.enregistrerReglages(reglages),
+    consigneIa: (demande) => ia.consigne(demande),
+    estimerIa: (demande) => ia.estimer(demande),
+    lancerIa: (demande) => ia.lancer(demande),
+    annulerIa: () => ia.annuler(),
+    historiqueIa: () => ia.lireHistorique(),
 
-  brancher(canaux.etatMemos, () => memos.etat());
-  brancher(canaux.masquerMemos, (demande) => memos.masquer(demande));
-  brancher(canaux.lireMemo, (demande) => memos.lire(demande));
-  brancher(canaux.transcrireMemo, (demande) => memos.transcrire(demande));
-  brancher(canaux.accepterMemo, (demande) => memos.accepter(demande));
-  brancher(canaux.ecarterMemo, (demande) => memos.ecarter(demande));
-  brancher(canaux.convertirMemo, (demande) => memos.convertir(demande));
-  brancher(canaux.ouvrirDossierMemos, () => memos.ouvrirDossier());
-  brancher(canaux.estimerMemos, (demande) => memos.estimer(demande));
-  brancher(canaux.estimerMiseEnFormeMemo, (demande) => memos.estimerMiseEnForme(demande));
-  brancher(canaux.installerModeleWhisper, () => memos.installerModele());
-  brancher(canaux.annulerInstallationWhisper, () => memos.annulerInstallation());
+    etatMemos: () => memos.etat(),
+    masquerMemos: (demande) => memos.masquer(demande),
+    lireMemo: (demande) => memos.lire(demande),
+    transcrireMemo: (demande) => memos.transcrire(demande),
+    accepterMemo: (demande) => memos.accepter(demande),
+    ecarterMemo: (demande) => memos.ecarter(demande),
+    convertirMemo: (demande) => memos.convertir(demande),
+    ouvrirDossierMemos: () => memos.ouvrirDossier(),
+    estimerMemos: (demande) => memos.estimer(demande),
+    estimerMiseEnFormeMemo: (demande) => memos.estimerMiseEnForme(demande),
+    installerModeleWhisper: () => memos.installerModele(),
+    annulerInstallationWhisper: () => memos.annulerInstallation(),
+  };
+  for (const [nom, handler] of Object.entries(handlers)) {
+    brancher(canaux[nom as InvokeChannel], handler as (...arguments_: unknown[]) => unknown);
+  }
 }
 
 const naturesDErreur: Record<string, string> = { erreur: 'affichage', promesse: 'affichage (promesse)', react: 'affichage (composant)' };

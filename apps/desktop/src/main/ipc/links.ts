@@ -1,7 +1,7 @@
 import { enregistrerFavicon } from '@notes/core';
 import type { FaviconSaveResult, SitePreviewResult } from '../../shared/ipc-contract';
 import type { VaultService } from '../vault/vault-service';
-import { champs, versErreur } from './vault';
+import { champs, versErreur } from './validation';
 
 export interface LinksHandlersDependencies {
   vault: VaultService;

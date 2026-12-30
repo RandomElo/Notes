@@ -19,7 +19,7 @@ import type { PageLocation, RemoteFs, TrashEntry } from '@notes/core';
 import type { TrashActionResult, TrashListResult, TrashPlace, TrashPreviewResult, TrashRestoreResult, VaultFailure, VaultOperationResult } from '../../shared/ipc-contract';
 import type { SerialQueue } from '../vault/serial-queue';
 import type { VaultService } from '../vault/vault-service';
-import { champs, estChemin, requeteInvalide, versErreur } from './vault';
+import { champs, estChemin, requeteInvalide, versErreur } from './validation';
 
 export interface TrashHandlersDependencies {
   vault: VaultService;

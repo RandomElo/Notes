@@ -3,7 +3,7 @@ import type { MarkdownDropResult } from '../../shared/ipc-contract';
 import type { DesignatedFiles } from '../security/designated-files';
 import { creerPageDepuisMarkdown, estUnFichierMarkdown, markdownAAjouter } from '../vault/dropped-markdown';
 import type { VaultService } from '../vault/vault-service';
-import { champs, estChemin, requeteInvalide, versErreur } from './vault';
+import { champs, estChemin, requeteInvalide, versErreur } from './validation';
 
 export interface MarkdownDropHandlersDependencies {
   vault: VaultService;

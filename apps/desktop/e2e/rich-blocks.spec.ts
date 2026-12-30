@@ -318,7 +318,7 @@ test('un lien d’image collé se télécharge dans la page, ou reste du texte',
       zone.dispatchEvent(new ClipboardEvent('paste', { clipboardData: donnees, bubbles: true, cancelable: true }));
     }, texte);
 
-  const session = await lancer(await preparer());
+  const session = await lancer(await preparer(), [], { NOTES_HOTE_LOCAL_PERMIS: '127.0.0.1' });
   const { page, vault } = session;
   await ouvrirPage(page, 'Projets');
   await editeur(page).click();

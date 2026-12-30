@@ -2,7 +2,7 @@ import { changerConfigDeBase, changerValeurDeBase, couleursDeChoix, lireBase, re
 import type { BaseChoice, BaseConfig, BaseFieldType } from '@notes/core';
 import type { DatabaseReadResult, TrashActionResult } from '../../shared/ipc-contract';
 import type { VaultService } from '../vault/vault-service';
-import { champs, estChemin, requeteInvalide, versErreur } from './vault';
+import { champs, estChemin, requeteInvalide, versErreur } from './validation';
 
 export interface DatabaseHandlersDependencies {
   vault: VaultService;

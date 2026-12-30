@@ -27,6 +27,7 @@ import { contexteMinimal, evaluerModeles, kvParTokenDe, lireParametres, modeleCo
 import type { LocalModel, LocalVerdict } from './local-models';
 import { decrireModeleOllama, discuterAvecOllama, listerModelesOllama, occupationOllama } from './ollama-client';
 import { caracteresParToken, compterEntree, compterSortie } from './token-count';
+import { champs } from '../ipc/validation';
 
 /** Clé de LiteLLM, que les versions 0.12.x gardaient dans le coffre à secrets : effacée au démarrage (LiteLLM abandonné le 2026-10-09). */
 export const ancienneCleLitellm = 'litellm-api-key';
@@ -75,8 +76,6 @@ interface Preparation {
   appelsConnus: number;
   contexte: number;
 }
-
-const champs = (valeur: unknown): Record<string, unknown> => (typeof valeur === 'object' && valeur !== null ? (valeur as Record<string, unknown>) : {});
 
 /** Une demande venue du renderer, vérifiée. */
 export function lireDemande(recu: unknown): AiRequest | null {

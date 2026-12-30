@@ -1,3 +1,5 @@
+import { controlesOuEffacement } from '../fs/control-chars';
+
 /**
  * Du titre d'une page au nom de son dossier. Le nom doit être accepté par SMB
  * et par tous les systèmes de fichiers visés ; l'identité de la page reste
@@ -16,8 +18,7 @@ export function verifierTitre(titre: string): string | null {
   if (titre.trim() === '') {
     return 'Le titre est vide.';
   }
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(titre)) {
+  if (controlesOuEffacement.test(titre)) {
     return 'Le titre tient sur une seule ligne.';
   }
   if ([...titre.trim()].length > longueurMaxTitre) {

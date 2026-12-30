@@ -5,7 +5,7 @@ import type { ExportOutlineEntry, MentionedPage } from '@notes/ui';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
-import { composantLucide } from '../page-icon/PageIcon';
+import { chargerLesIcones, composantLucide } from '../page-icon/lucide-loader';
 import { annuaireDesPages } from '../mentions/pages-directory';
 import { cheminDeLaFavicon, cheminDeLIcone } from './export-images';
 import { nettoyerLeRendu } from './clean-render';
@@ -91,6 +91,8 @@ const attendre = (millisecondes: number): Promise<void> => new Promise((fin) => 
  * passe par le schéma, et le DOM ainsi construit est sérialisé.
  */
 export async function rendrePage(demande: RenderRequest): Promise<RenderedPage> {
+  // L'export rend les icônes d'un seul coup : elles doivent être là avant.
+  await chargerLesIcones();
   const hote = document.createElement('div');
   hote.setAttribute('aria-hidden', 'true');
   hote.inert = true;

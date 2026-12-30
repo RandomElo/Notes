@@ -52,6 +52,8 @@ export { versOctets, versTexte } from './fs/utf8';
 export { estSauvegardeDeConflit } from './sync/conflict';
 export { etatLocalDePage, intervalleDesRelevesComplets, memoireVide, pagesNonPoussees, synchroniser } from './sync/engine';
 export type { MemoireDuReleve, CycleReport, SyncContext } from './sync/engine';
+export { cycleComplet } from './sync/cycle';
+export type { FullCycleContext } from './sync/cycle';
 export type { IndexStore } from './sync/index-store';
 export { PullCache, estCopieDOffice, fichierDuTheme } from './sync/pull-only';
 export { creerPageSurLeNas, modifierPageSurLeNas } from './sync/direct-write';

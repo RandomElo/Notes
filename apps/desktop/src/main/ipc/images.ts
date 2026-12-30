@@ -7,7 +7,7 @@ import type { BackgroundRemoval } from '../images/background-removal';
 import { coteDuModele } from '../images/background-removal-model';
 import type { DownloadResult } from '../images/download';
 import type { VaultService } from '../vault/vault-service';
-import { champs, estChemin, requeteInvalide, versErreur } from './vault';
+import { champs, estChemin, requeteInvalide, versErreur } from './validation';
 
 export interface ImagesHandlersDependencies {
   vault: VaultService;

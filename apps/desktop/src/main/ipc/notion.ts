@@ -7,7 +7,7 @@ import { analyserExport, apercuDePage, importerExport, titreDeLaPage } from '../
 import type { NotionExport } from '../notion/notion-import';
 import type { DesignatedFiles } from '../security/designated-files';
 import type { VaultService } from '../vault/vault-service';
-import { champs } from './vault';
+import { champs } from './validation';
 
 export interface NotionHandlersDependencies {
   vault: VaultService;

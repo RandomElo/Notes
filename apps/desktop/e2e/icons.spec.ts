@@ -112,7 +112,7 @@ test('icône image depuis l’adresse d’une image', async () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
   const serveur = createServer((_requete, reponse) => reponse.writeHead(200, { 'content-type': 'image/png' }).end(png));
   await new Promise<void>((pret) => serveur.listen(0, '127.0.0.1', pret));
-  const session = await lancer(await preparer());
+  const session = await lancer(await preparer(), [], { NOTES_HOTE_LOCAL_PERMIS: '127.0.0.1' });
   const { page, vault } = session;
   await ouvrirPage(page, 'Courses');
   await page.getByRole('textbox', { name: 'Titre de la page' }).hover();

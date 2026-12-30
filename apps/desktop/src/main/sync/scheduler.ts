@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { LockManager, RemoteFsError, etatApresCycle, etatApresEchec, etatDesactive, etatEnCours, etatLocalDePage, memoireVide, pagesNonPoussees, purgerCorbeille, sousDossierDistant, stockageDistant, synchroniser, transfererCorbeille } from '@notes/core';
+import { LockManager, RemoteFsError, cycleComplet, etatApresCycle, etatApresEchec, etatDesactive, etatEnCours, memoireVide, pagesNonPoussees, sousDossierDistant } from '@notes/core';
 import type { IndexStore, LocalFs, LockOwner, MemoireDuReleve, NasSettings, RemoteFs, SyncStatus, TakeResult } from '@notes/core';
 import type { LockView } from '../../shared/ipc-contract';
 import type { SettingsStore } from '../settings/settings-store';
@@ -288,7 +288,7 @@ export class SyncScheduler {
       }
       this.emettre(etatEnCours(this.etatCourant));
       const debut = this.maintenant();
-      const rapport = await synchroniser({
+      const rapport = await cycleComplet({
         local,
         distant: session.distant,
         index: this.dependances.index,
@@ -298,24 +298,13 @@ export class SyncScheduler {
         memoire: session.memoire,
         empreinte,
         ...(this.dependances.enSerie === undefined ? {} : { exclusion: this.dependances.enSerie }),
+        verrous: session.verrous,
+        purger: !this.corbeillePurgee,
+        apresReleve: ({ durees }) => {
+          this.prochainCyclePeriodique = debut + Math.min(durees.releveDistant * facteurDEspacement, espacementMaximalMs);
+        },
       });
-      this.prochainCyclePeriodique = debut + Math.min(rapport.durees.releveDistant * facteurDEspacement, espacementMaximalMs);
-      // Les pages mises à la corbeille depuis le dernier cycle partent dans celle du NAS. Sous la file
-      // d'attente du vault : une restauration ou une suppression ne tombe pas au milieu.
-      const exclusion = this.dependances.enSerie ?? (<T>(tache: () => Promise<T>) => tache());
-      // Une entrée refusée reste sur le poste et se voit dans le détail : le reste du cycle continue.
-      await exclusion(() =>
-        transfererCorbeille(local, session.distant, (entree, erreur) => {
-          const cause = erreur instanceof Error ? erreur.message : 'Erreur inattendue.';
-          rapport.erreurs.push({ chemin: `.trash/${entree}`, message: `Reste sur ce poste, pas dans la corbeille du NAS : ${cause}` });
-        }),
-      );
-      if (!this.corbeillePurgee) {
-        await purgerCorbeille(stockageDistant(session.distant), this.maintenant());
-        this.corbeillePurgee = true;
-      }
-      // L'entretien des verrous ne doit pas changer l'état affiché : un verrou non rafraîchi périme tout seul.
-      await session.verrous.entretenir((page) => etatLocalDePage(local, this.dependances.index, session.cle, page)).catch(() => undefined);
+      this.corbeillePurgee = true;
       (this.dependances.journal ?? console.info)(`Sync : relevé du NAS ${rapport.durees.releveDistant} ms, cycle ${rapport.durees.total} ms`);
       if (!this.horsLigne) {
         this.emettre(etatApresCycle(rapport, this.maintenant()));

@@ -229,7 +229,7 @@ test('mention de site : une adresse collée prend la favicon et le titre du site
   });
   await new Promise<void>((pret) => serveur.listen(0, '127.0.0.1', pret));
   const adresse = `http://127.0.0.1:${(serveur.address() as AddressInfo).port}/`;
-  const session = await lancer(await preparer());
+  const session = await lancer(await preparer(), [], { NOTES_HOTE_LOCAL_PERMIS: '127.0.0.1' });
   const { page, vault } = session;
 
   await ouvrirPage(page, 'Courses');

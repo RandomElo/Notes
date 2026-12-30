@@ -1,19 +1,20 @@
+import { controles } from './control-chars';
+
 /**
  * Chemins relatifs à la racine du vault ou du partage : segments séparés par
  * « / », jamais absolus. Les mêmes règles sont appliquées par le binaire
  * compagnon (apps/smb-companion/internal/smbfs/paths.go).
  */
 
-// Caractères refusés par SMB dans un nom, plus les caractères de contrôle.
-// eslint-disable-next-line no-control-regex
-const caracteresInterdits = /[\\:*?"<>|\u0000-\u001f]/;
+// Caractères refusés par SMB dans un nom.
+const caracteresInterdits = /[\\:*?"<>|]/;
 
 /** Renvoie la raison du refus, ou null si le chemin est acceptable. */
 export function verifierCheminRelatif(chemin: string): string | null {
   if (chemin === '') {
     return 'Le chemin est vide.';
   }
-  if (caracteresInterdits.test(chemin)) {
+  if (caracteresInterdits.test(chemin) || controles.test(chemin)) {
     return 'Le chemin contient un caractère interdit (\\ : * ? " < > |).';
   }
   if (chemin.startsWith('/') || chemin.endsWith('/')) {

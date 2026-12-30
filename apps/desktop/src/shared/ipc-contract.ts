@@ -131,6 +131,9 @@ export const canaux = {
   annulerInstallationWhisper: 'memos:annuler-installation',
 } as const;
 
+/** Les canaux appelés par le renderer et qui répondent ; `designerFichier` est un envoi du preload seul. */
+export type InvokeChannel = Exclude<keyof typeof canaux, 'designerFichier'>;
+
 /**
  * Schéma des adresses d'images de la page : `notes-asset://vault/<chemin>`,
  * chemin relatif au dossier des notes, chaque morceau encodé. Le main ne sert
