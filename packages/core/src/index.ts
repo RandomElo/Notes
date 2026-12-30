@@ -74,6 +74,7 @@ export {
   placeDOrigine,
   purgerCorbeille,
   rapatrierEntree,
+  restaurerDepuisLeNas,
   restaurerEntree,
   retentionCorbeilleMs,
   stockageDistant,

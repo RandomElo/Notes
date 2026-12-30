@@ -26,6 +26,8 @@ func TestVersErreur(t *testing.T) {
 		{&smb2.ResponseError{Code: statutPartageIntrouvable}, protocol.ErrPartageIntrouvable},
 		{&smb2.ResponseError{Code: statutDossierNonVide}, protocol.ErrDossierNonVide},
 		{&smb2.InternalError{Message: "encryption required but not negotiated with the server"}, protocol.ErrChiffrementAbsent},
+		{&smb2.InvalidResponseError{Message: "unencrypted response on an encrypted session"}, protocol.ErrChiffrementAbsent},
+		{&smb2.InvalidResponseError{Message: "broken read response format"}, protocol.ErrInterne},
 		{&smb2.TransportError{Err: errors.New("coupé")}, protocol.ErrInjoignable},
 		{context.DeadlineExceeded, protocol.ErrInjoignable},
 		{errors.New("autre"), protocol.ErrInterne},

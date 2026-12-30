@@ -15,3 +15,4 @@ export { retentionCorbeilleMs, estNomDEntree, listerCorbeille, lireApercu, suppr
 export { mettreALaCorbeille, mettreFichierJointALaCorbeille, mettreMemoALaCorbeille } from './put';
 export { restaurerEntree, placeDOrigine } from './restore';
 export { rapatrierEntree, transfererCorbeille } from './transfer';
+export { restaurerDepuisLeNas } from './restore-remote';

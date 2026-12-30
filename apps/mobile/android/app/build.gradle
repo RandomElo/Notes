@@ -53,7 +53,8 @@ android {
     }
     buildTypes {
         release {
-            if (clef) signingConfig = signingConfigs.release
+            // Sans clé à soi : celle de débogage, pour mettre à jour l'application déjà installée.
+            signingConfig = clef ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

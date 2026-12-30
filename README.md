@@ -239,3 +239,4 @@ Une ligne par version livrée, la plus récente en bas.
 | 2026-12-12 | 0.31.0 | Mémo de tâche écrit à la main sur le PC, cases plus grosses au téléphone |
 | 2026-12-12 | 0.31.1 | Mémo de tâche écouté sur place, alerte de page verrouillée |
 | 2026-12-20 | 0.31.2 | Corrections d'audit : pertes de texte, verrous, synchro |
+| 2026-12-30 | 0.31.3 | Audit de sécurité corrigé |

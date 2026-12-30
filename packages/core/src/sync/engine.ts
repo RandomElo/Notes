@@ -122,7 +122,7 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
     reportes: [],
     erreurs: [
       ...exclus.map((chemin) => ({ chemin, message: 'Un autre nom ne diffère de celui-ci que par les majuscules : le NAS ne sait pas les distinguer.' })),
-      ...tropGros.map((chemin) => ({ chemin, message: `Fichier de plus de ${tailleMaxDeFichier / 1024 / 1024} Mo : il n'est pas synchronisé.` })),
+      ...tropGros.map((chemin) => ({ chemin, message: messageDeFichierTropGros(chemin, releveLocal, releveDistant, index) })),
     ],
     refuses,
     indexIgnore: delta.indexIgnore,
@@ -146,6 +146,7 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
   }
 
   const transferts = new Transferts(contexte, index, releveLocal, releveDistant);
+  let echecDeTransfert = false;
   try {
     for (const action of actions) {
       const { chemin } = action;
@@ -212,6 +213,7 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
         } else if (estErreurDeSession(erreur)) {
           throw erreur;
         } else {
+          echecDeTransfert = true;
           rapport.erreurs.push({ chemin, message: messageDe(erreur) });
         }
       }
@@ -220,7 +222,7 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
     index.dossiers = [...dossiers].sort();
     await enregistrerIndexSiChange(contexte.index, index, indexAuDepart);
     // Un transfert reporté ou en échec : le relevé gardé est peut-être faux, le suivant sera complet.
-    if (contexte.memoire !== undefined && (rapport.reportes.length > 0 || rapport.erreurs.length > 0)) {
+    if (contexte.memoire !== undefined && (rapport.reportes.length > 0 || echecDeTransfert)) {
       contexte.memoire.releve = null;
     }
   }
@@ -260,6 +262,20 @@ async function releverLeNas({ distant, memoire, maintenant }: SyncContext, index
 
 function fichiersTropGros(releve: Releve): string[] {
   return [...releve].filter(([, entree]) => !entree.estDossier && entree.taille > tailleMaxDeFichier).map(([chemin]) => chemin);
+}
+
+/**
+ * Un gros fichier ne suit pas sa page : renommée ou déplacée d'un côté, elle laisse de l'autre son
+ * ancien dossier avec lui. Il est alors à ranger à la main, et le message le dit.
+ */
+function messageDeFichierTropGros(chemin: string, releveLocal: Releve, releveDistant: Releve, index: SyncIndex): string {
+  const limite = `Fichier de plus de ${tailleMaxDeFichier / 1024 / 1024} Mo`;
+  const [ici, autre, releveAutre] = releveDistant.has(chemin) ? ['sur le NAS', 'du poste', releveLocal] : ['sur le poste', 'du NAS', releveDistant];
+  const dossier = dossierParent(chemin);
+  if (dossier !== '' && !releveAutre.has(dossier) && index.dossiers.includes(dossier)) {
+    return `${limite} resté ${ici} dans un dossier disparu ${autre} (page renommée, déplacée ou supprimée) : à déplacer à la main.`;
+  }
+  return `${limite} : il n'est pas synchronisé.`;
 }
 
 /**

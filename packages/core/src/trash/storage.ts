@@ -8,7 +8,7 @@ export const dossierCorbeille = '.trash';
 /** Une corbeille, sur le poste ou sur le NAS. Chemins relatifs à la racine du vault. */
 export interface TrashStorage {
   /** Contenu direct d'un dossier, vide s'il n'existe pas. */
-  lister(chemin: string): Promise<{ nom: string; estDossier: boolean }[]>;
+  lister(chemin: string): Promise<{ nom: string; estDossier: boolean; taille: number }[]>;
   lire(chemin: string): Promise<Uint8Array>;
   /** Écrit un fichier, dossiers parents créés. */
   ecrire(chemin: string, octets: Uint8Array): Promise<void>;

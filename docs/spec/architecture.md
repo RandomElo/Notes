@@ -9,7 +9,7 @@
 | UI | React | Écosystème le mieux couvert pour TipTap |
 | Éditeur | TipTap (ProseMirror) | Modèle de blocs strict, nécessaire pour le comportement Notion (BlockNote écarté, trop limité sur tableaux et blocs) |
 | Build | Vite, electron-builder, Gradle, Go | Rapide, packaging AppImage et APK, binaire compagnon SMB |
-| Langage | TypeScript | Schéma de document et front-matter typés. Dossiers et fichiers en anglais, variables et fonctions en français |
+| Langage | TypeScript | Schéma de document et front-matter typés. Dossiers, fichiers, types et interfaces en anglais ; variables, paramètres et fonctions en français, sans accents |
 | Styles | Variables CSS générées depuis TOML, TailwindCSS | Thème surchargeable par page sans recompilation |
 | Tests | Vitest, Playwright, `go test` | Détail des emplacements plus bas |
 

@@ -1,4 +1,5 @@
 import { joindreChemins, verifierCheminRelatif } from '../fs/paths';
+import { tailleMaxDeFichier } from '../fs/remote-fs';
 import { versTexte } from '../fs/utf8';
 import { analyserPage, cheminDuFichierPage } from '../page/page-file';
 import { dossierAssets } from '../vault/assets';
@@ -99,6 +100,8 @@ export async function viderCorbeille(stockage: TrashStorage): Promise<void> {
 /**
  * Supprime les entrées de plus de 30 jours, d'après leur description, ou
  * d'après l'horodatage de leur nom si elle est illisible. Rend leur nombre.
+ * Une entrée qui garde un fichier trop gros pour être transporté n'est jamais
+ * purgée : elle peut en être le seul exemplaire.
  */
 export async function purgerCorbeille(stockage: TrashStorage, maintenant: number): Promise<number> {
   let purgees = 0;
@@ -108,10 +111,20 @@ export async function purgerCorbeille(stockage: TrashStorage, maintenant: number
     }
     const lue = estNomDEntree(element.nom) ? await lireEntree(stockage, element.nom).catch(() => null) : null;
     const date = Date.parse(lue?.supprimeLe ?? dateDuNom(element.nom.replace(/^\./, '')) ?? '');
-    if (Number.isFinite(date) && maintenant - date > retentionCorbeilleMs) {
-      await stockage.supprimerTout(joindreChemins(dossierCorbeille, element.nom));
+    const dossier = joindreChemins(dossierCorbeille, element.nom);
+    if (Number.isFinite(date) && maintenant - date > retentionCorbeilleMs && !(await contientUnFichierTropGros(stockage, dossier))) {
+      await stockage.supprimerTout(dossier);
       purgees++;
     }
   }
   return purgees;
+}
+
+async function contientUnFichierTropGros(stockage: TrashStorage, dossier: string): Promise<boolean> {
+  for (const element of await stockage.lister(dossier)) {
+    if (element.estDossier ? await contientUnFichierTropGros(stockage, joindreChemins(dossier, element.nom)) : element.taille > tailleMaxDeFichier) {
+      return true;
+    }
+  }
+  return false;
 }

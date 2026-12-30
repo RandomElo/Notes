@@ -14,6 +14,6 @@ Déroulé d'une suppression : la page part d'abord dans un `.trash/` du dossier 
 
 Fichiers inutilisés (images et PDF) : dans les réglages, jusqu'à cinq, chacun a un bouton « Mettre à la corbeille » ; au-delà, « Trier » ouvre une fenêtre où l'on coche ceux qui partent. Un PDF entre dans la corbeille comme une image (même nature, `image`, reconnu à son nom), et revient de même dans le dossier `assets/` de sa page.
 
-Rétention de 30 jours, purge automatique au démarrage. Interface : liste, prévisualisation, restaurer, supprimer définitivement (confirmation requise), vider. Si le NAS est injoignable, corbeille locale temporaire transférée au cycle suivant.
+Restaurer une entrée du NAS la rapatrie sur le poste puis la remet en place. Un fichier de plus de 48 Mo qu'elle contient ne passe pas par le poste : il est déplacé sur le NAS à sa place restaurée (et n'est donc pas sur le poste, voir [sync](sync.md)) ; si cette place est prise, il reste dans l'entrée. Rétention de 30 jours, purge automatique au démarrage, sauf pour une entrée qui garde un fichier de plus de 48 Mo : elle ne part qu'à la demande. Interface : liste, prévisualisation, restaurer, supprimer définitivement (confirmation requise), vider. Si le NAS est injoignable, corbeille locale temporaire transférée au cycle suivant.
 
 

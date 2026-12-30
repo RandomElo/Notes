@@ -20,7 +20,7 @@ import { idDePage } from './put';
  * (`placeDOrigine`) ; une image
  * dans le dossier `assets/` de sa page. Rien n'est écrasé : un nom pris en
  * donne un autre. L'entrée de la corbeille du NAS se rapatrie d'abord
- * (`rapatrierEntree`).
+ * (`restaurerDepuisLeNas`).
  */
 export async function restaurerEntree(contexte: VaultContext, entree: string): Promise<{ chemin: string; id: string | null }> {
   const { fs } = contexte;
@@ -29,24 +29,8 @@ export async function restaurerEntree(contexte: VaultContext, entree: string): P
   const arbre = await lireArbre(fs);
   const parent = lue.parentId === null ? null : cheminParId(arbre, lue.parentId);
 
-  if (lue.nature === 'memo') {
-    // Un mémo revient attendre sa transcription.
-    await fs.creerDossier(dossierDesMemos);
-    const chemin = joindreChemins(dossierDesMemos, nomDeFichierLibre(lue.nom, await nomsPris(fs, dossierDesMemos)));
-    await fs.renommer(joindreChemins(dossier, lue.nom), chemin);
-    await fs.supprimer(dossier);
-    return { chemin, id: null };
-  }
-
-  if (lue.nature === 'image') {
-    // Sans sa page, une image n'a nulle part où aller : on la laisse dans la corbeille.
-    const page = parent ?? (lue.parentId === null ? '' : null);
-    if (page === null) {
-      throw new VaultError('introuvable', "La page de cette image n'existe plus : elle reste dans la corbeille.");
-    }
-    const assets = joindreChemins(page, dossierAssets);
-    await fs.creerDossier(assets);
-    const chemin = joindreChemins(assets, nomDeFichierLibre(lue.nom, await nomsPris(fs, assets)));
+  if (lue.nature !== 'page') {
+    const chemin = await destinationDUnFichier(contexte, lue);
     await fs.renommer(joindreChemins(dossier, lue.nom), chemin);
     await fs.supprimer(dossier);
     return { chemin, id: null };
@@ -67,6 +51,26 @@ export async function restaurerEntree(contexte: VaultContext, entree: string): P
     await ecrireOrdre(fs, destinationParent, [...ordre.slice(0, position), id, ...ordre.slice(position)]);
   }
   return { chemin, id };
+}
+
+/**
+ * Où revient le fichier d'une entrée « image » ou « memo », son dossier créé sur
+ * le poste. `prisAilleurs` ajoute les noms pris dans ce dossier côté NAS.
+ */
+export async function destinationDUnFichier(contexte: VaultContext, lue: TrashEntry, prisAilleurs: (dossier: string) => Promise<readonly string[]> = async () => []): Promise<string> {
+  const { fs } = contexte;
+  let dossier = dossierDesMemos;
+  // Un mémo revient attendre sa transcription.
+  if (lue.nature === 'image') {
+    // Sans sa page, une image n'a nulle part où aller : on la laisse dans la corbeille.
+    const page = lue.parentId === null ? '' : cheminParId(await lireArbre(fs), lue.parentId);
+    if (page === null) {
+      throw new VaultError('introuvable', "La page de cette image n'existe plus : elle reste dans la corbeille.");
+    }
+    dossier = joindreChemins(page, dossierAssets);
+  }
+  await fs.creerDossier(dossier);
+  return joindreChemins(dossier, nomDeFichierLibre(lue.nom, [...(await nomsPris(fs, dossier)), ...(await prisAilleurs(dossier))]));
 }
 
 /**

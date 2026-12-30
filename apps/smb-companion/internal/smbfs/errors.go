@@ -63,6 +63,11 @@ func VersErreur(err error) *protocol.ErrorBody {
 		return erreur(protocol.ErrChiffrementAbsent, "le NAS n'a pas négocié le chiffrement SMB 3")
 	}
 
+	// Refus du correctif chiffrement de go-smb2 : la connexion est alors coupée.
+	var invalideRecue *smb2.InvalidResponseError
+	if errors.As(err, &invalideRecue) && strings.Contains(invalideRecue.Message, "unencrypted response") {
+		return erreur(protocol.ErrChiffrementAbsent, "le NAS a répondu sans chiffrement SMB 3")
+	}
 	if estCoupure(err) {
 		return erreur(protocol.ErrInjoignable, "NAS injoignable")
 	}

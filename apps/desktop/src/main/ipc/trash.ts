@@ -7,7 +7,7 @@ import {
   mettreALaCorbeille,
   mettreFichierJointALaCorbeille,
   purgerCorbeille,
-  rapatrierEntree,
+  restaurerDepuisLeNas,
   restaurerEntree,
   stockageDistant,
   stockageLocal,
@@ -142,13 +142,16 @@ export function creerHandlersCorbeille({ vault, file, avecNas, maintenant = Date
       return enSerie(async () => {
         try {
           const contexte = vault.contexte();
+          let page: { chemin: string; id: string | null };
           if (cible.emplacement === 'nas') {
-            const rapatriee = await surLeNas((distant) => rapatrierEntree(contexte.fs, distant, cible.entree));
-            if (!rapatriee.ok) {
-              return nasIndisponible(rapatriee.raison);
+            const restauree = await surLeNas((distant) => restaurerDepuisLeNas(contexte, distant, cible.entree));
+            if (!restauree.ok) {
+              return nasIndisponible(restauree.raison);
             }
+            page = restauree.valeur;
+          } else {
+            page = await restaurerEntree(contexte, cible.entree);
           }
-          const page = await restaurerEntree(contexte, cible.entree);
           return { ok: true, page, arbre: await lireArbre(contexte.fs) };
         } catch (erreur) {
           return { ok: false, erreur: versErreur(erreur) };

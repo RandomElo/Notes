@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryIndexStore, MemoryLocalFs, contexteDeTest } from '../testing/memory-fs';
 import { MemoryRemoteFs } from '../testing/memory-remote-fs';
+import { tailleMaxDeFichier } from '../fs/remote-fs';
 import { synchroniser } from '../sync/engine';
 import { VaultError } from '../vault/context';
 import { creerPage, deplacerPage, deplacerPages } from '../vault/operations';
@@ -14,6 +15,7 @@ import {
   placeDOrigine,
   purgerCorbeille,
   rapatrierEntree,
+  restaurerDepuisLeNas,
   restaurerEntree,
   retentionCorbeilleMs,
   stockageDistant,
@@ -306,6 +308,64 @@ describe('corbeille et NAS', () => {
     expect(await listerCorbeille(stockageLocal(fs))).toHaveLength(1);
     expect(fs.contenu()[`.trash/${entree?.entree}/Refonte/Étape 1/page.md`]).toBe(surLeNas[`.trash/${entree?.entree}/Refonte/Étape 1/page.md`]);
   });
+});
+
+describe('corbeille du NAS avec un fichier trop gros pour le poste', () => {
+  const gros = new Uint8Array(tailleMaxDeFichier + 1);
+
+  async function avecGrosFichier() {
+    const vault = await vaultNeuf();
+    const nas = new MemoryRemoteFs();
+    await mettreALaCorbeille(vault.contexte, vault.refonte.chemin);
+    await transfererCorbeille(vault.fs, nas);
+    const [entree] = await listerCorbeille(stockageDistant(nas));
+    nas.poser(`.trash/${entree!.entree}/Refonte/assets/film.mp4`, gros);
+    return { ...vault, nas, entree: entree! };
+  }
+
+  it('restaure la page et déplace le gros fichier sur le NAS, sans le lire', async () => {
+    const { fs, contexte, nas, entree } = await avecGrosFichier();
+    const page = await restaurerDepuisLeNas(contexte, nas, entree.entree);
+    expect(page.chemin).toBe('Projets/Refonte');
+    expect(fs.contenu()['Projets/Refonte/page.md']).toBeDefined();
+    expect((await nas.infos('Projets/Refonte/assets/film.mp4'))?.taille).toBe(gros.length);
+    expect(Object.keys(nas.contenu()).filter((chemin) => chemin.startsWith('.trash/'))).toEqual([]);
+  }, 60_000);
+
+  it('garde l’entrée du NAS entière, et elle seule, quand la page ne peut pas revenir', async () => {
+    const { fs, contexte, nas, entree } = await avecGrosFichier();
+    await fs.creerDossier('Copie');
+    await fs.ecrireTexte('Copie/page.md', `---\nid: ${entree.id}\ntitle: Copie\n---\n`);
+    await expect(restaurerDepuisLeNas(contexte, nas, entree.entree)).rejects.toMatchObject({ code: 'deja_presente' });
+    expect(await listerCorbeille(stockageLocal(fs))).toEqual([]);
+    expect(await nas.infos(`.trash/${entree.entree}/Refonte/assets/film.mp4`)).not.toBeNull();
+    expect(await listerCorbeille(stockageDistant(nas))).toHaveLength(1);
+  }, 60_000);
+
+  it('garde dans l’entrée un gros fichier dont la place est prise', async () => {
+    const { contexte, nas, entree } = await avecGrosFichier();
+    nas.poser('Projets/Refonte/assets/film.mp4', 'un autre');
+    await restaurerDepuisLeNas(contexte, nas, entree.entree);
+    expect(nas.contenu()['Projets/Refonte/assets/film.mp4']).toBe('un autre');
+    expect((await nas.infos(`.trash/${entree.entree}/Refonte/assets/film.mp4`))?.taille).toBe(gros.length);
+  }, 60_000);
+
+  it('remet un gros fichier joint seul à sa place sur le NAS', async () => {
+    const { contexte, refonte } = await vaultNeuf();
+    const nas = new MemoryRemoteFs();
+    const nom = '2026-10-04T10-00-00-000Z plan.pdf';
+    nas.poser(`.trash/${nom}/.trashmeta.yaml`, `kind: image\ntitle: plan.pdf\nname: plan.pdf\npath: ${refonte.chemin}/assets/plan.pdf\ndeleted: 2026-10-04T10:00:00.000Z\nid: null\nparent: ${refonte.id}\n`);
+    nas.poser(`.trash/${nom}/plan.pdf`, gros);
+    expect((await restaurerDepuisLeNas(contexte, nas, nom)).chemin).toBe(`${refonte.chemin}/assets/plan.pdf`);
+    expect((await nas.infos(`${refonte.chemin}/assets/plan.pdf`))?.taille).toBe(gros.length);
+    expect(await nas.infos(`.trash/${nom}`)).toBeNull();
+  }, 60_000);
+
+  it('ne purge jamais toute seule une entrée qui garde un gros fichier', async () => {
+    const { nas } = await avecGrosFichier();
+    expect(await purgerCorbeille(stockageDistant(nas), Date.now() + 10 * retentionCorbeilleMs)).toBe(0);
+    expect(await listerCorbeille(stockageDistant(nas))).toHaveLength(1);
+  }, 60_000);
 });
 
 describe('deplacerPages', () => {

@@ -24,20 +24,37 @@ if [[ -f "$racine/.env" ]]; then
     [[ -n "${!nom:-}" ]] || export "$nom=${valeur%$'\r'}"
   done < <(grep -E '^NOTES_ANDROID_[A-Z_]+=' "$racine/.env" || true)
 fi
-if [[ -z "${NOTES_ANDROID_CLE:-}" || ! -f "$NOTES_ANDROID_CLE" || -z "${NOTES_ANDROID_CLE_MOT_DE_PASSE:-}" ]]; then
-  echo "Clé de signature Android absente. La créer une fois, hors du dépôt, puis la garder précieusement :" >&2
-  echo "  keytool -genkeypair -keystore ~/.config/notes/android.p12 -alias notes -keyalg RSA -keysize 4096 -validity 10000" >&2
-  echo "puis renseigner NOTES_ANDROID_CLE et NOTES_ANDROID_CLE_MOT_DE_PASSE dans .env (voir .env.example)." >&2
+# Sans clé à soi, Gradle signe avec la clé de débogage du poste (~/.android/debug.keystore) : la signature
+# de l'application déjà installée, qui se met donc à jour sans perdre ses données.
+if [[ -n "${NOTES_ANDROID_CLE:-}" && (! -f "$NOTES_ANDROID_CLE" || -z "${NOTES_ANDROID_CLE_MOT_DE_PASSE:-}") ]]; then
+  echo "NOTES_ANDROID_CLE est renseignée, mais le fichier ou NOTES_ANDROID_CLE_MOT_DE_PASSE manque." >&2
   exit 1
 fi
+
+# Empreinte du certificat qui signe un APK.
+signature() {
+  local outil
+  outil="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+  "$outil" verify --print-certs "$1" | grep -m1 'SHA-256 digest' | awk '{ print $NF }'
+}
 
 version="$NOTES_VERSION"
 (cd "$mobile" && npx vite build && npx cap sync android)
 (cd "$mobile/android" && ./gradlew --quiet assembleRelease)
 mkdir -p "$mobile/release"
 apk="$mobile/release/Notes-$version.apk"
-cp "$mobile/android/app/build/outputs/apk/release/app-release.apk" "$apk"
+# Le plus ancien APK gardé porte la signature de la première installation.
+premier="$(ls -tr "$mobile"/release/Notes-*.apk 2>/dev/null | head -1 || true)"
+reference=""
+[[ -z "$premier" ]] || reference="$(signature "$premier")"
+cp -p "$mobile/android/app/build/outputs/apk/release/app-release.apk" "$apk"
 echo "APK : $apk"
+if [[ -n "$reference" && "$(signature "$apk")" != "$reference" ]]; then
+  echo >&2
+  echo "ATTENTION : cet APK n'est pas signé comme $(basename "$premier")." >&2
+  echo "Le téléphone refusera la mise à jour. Ne désinstalle pas Notes : les mémos pas encore envoyés seraient perdus." >&2
+  echo "Construis avec la même clé (NOTES_ANDROID_CLE, ou ~/.android/debug.keystore si elle n'est pas renseignée)." >&2
+fi
 
 if [[ "${1:-}" == "installer" ]]; then
   adb="$ANDROID_HOME/platform-tools/adb"

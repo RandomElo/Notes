@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tailleMaxDeFichier } from '../fs/remote-fs';
+import { RemoteFsError, tailleMaxDeFichier } from '../fs/remote-fs';
 import { MemoryIndexStore, MemoryLocalFs } from '../testing/memory-fs';
 import { MemoryRemoteFs } from '../testing/memory-remote-fs';
 import { intervalleDesRelevesComplets, memoireVide, synchroniser } from './engine';
@@ -107,7 +107,8 @@ describe('moteur : un fichier trop gros n’est jamais une suppression', () => {
     expect(rapport.supprimesDistant).toEqual([]);
     expect(rapport.erreurs.some((e) => e.message.startsWith('Suppressions suspendues'))).toBe(false);
     expect(Object.keys(a.nas.contenu())).toHaveLength(12);
-  });
+    // Douze fichiers de 48 Mo : bien plus de 5 s sur un poste chargé.
+  }, 60_000);
 });
 
 describe('moteur : relevé incrémental', () => {
@@ -159,6 +160,42 @@ describe('moteur : relevé incrémental', () => {
     const a = await avecMemoire();
     a.nas.retirer('A/assets/x.txt');
     expect((await a.cycle()).supprimesLocal).toContain('A/assets/x.txt');
+  });
+
+  it('garde le relevé quand le seul signalement est un fichier trop gros', async () => {
+    const a = await avecMemoire();
+    a.nas.poser('A/assets/film.mp4', new Uint8Array(tailleMaxDeFichier + 1));
+    a.contexte.memoire!.releve = null;
+    const rapport = await a.cycle();
+    expect(rapport.erreurs.map((erreur) => erreur.chemin)).toEqual(['A/assets/film.mp4']);
+    expect(a.contexte.memoire!.releve).not.toBeNull();
+  }, 60_000);
+
+  it('dit quand un fichier trop gros est resté dans l’ancien dossier d’une page renommée', async () => {
+    const a = await avecMemoire();
+    a.nas.poser('A/assets/film.mp4', new Uint8Array(tailleMaxDeFichier + 1));
+    a.contexte.memoire!.releve = null;
+    await a.cycle();
+    await a.fs.renommer('A', 'Z');
+    for (let cycle = 0; cycle < 2; cycle++) {
+      const rapport = await a.cycle();
+      expect(rapport.erreurs).toEqual([{ chemin: 'A/assets/film.mp4', message: expect.stringContaining('dossier disparu du poste') }]);
+    }
+    expect((await a.nas.infos('A/assets/film.mp4'))?.taille).toBe(tailleMaxDeFichier + 1);
+    expect(a.fs.contenu()['Z/page.md']).toBeDefined();
+    expect(a.nas.contenu()['Z/page.md']).toBeDefined();
+  }, 60_000);
+
+  it('oublie le relevé après un transfert en échec', async () => {
+    const a = await avecMemoire();
+    await a.fs.ecrireTexte('A/page.md', 'modifiée\n');
+    a.nas.avantOperation = (operation) => {
+      if (operation === 'ecrire') {
+        throw new RemoteFsError('acces_refuse', 'refus');
+      }
+    };
+    await a.cycle();
+    expect(a.contexte.memoire!.releve).toBeNull();
   });
 
   it('voit un fichier réécrit sur place au relevé complet suivant, sans jamais l’écraser entre-temps', async () => {

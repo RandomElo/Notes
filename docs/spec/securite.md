@@ -21,6 +21,7 @@ L'app se connecte en SMB avec le compte personnel de l'utilisateur, pas avec un 
 | Réglages locaux | `userData/settings.json` | Non |
 | Index des titres | `userData/cache/titles.json` | Non |
 | Index de sync | `userData/cache/sync-index.json` | Non |
+| Identité du NAS par adresse (pas un secret) | `userData/nas-identity.json` | Non |
 | Thème | `vault/.notes/theme.toml` | Oui |
 | Dictionnaire | `vault/.notes/dictionary.txt` | Oui |
 | Remarques ignorées | `vault/.notes/spelling-ignored.txt` | Oui |
@@ -40,6 +41,10 @@ Sur Android, cache des pages, index et réglages vivent dans le stockage privé 
 - Le port de débogage de Chromium est retiré des versions installées : l'application ne peut pas être pilotée de l'extérieur.
 - Le binaire compagnon est lancé sans aucune variable d'environnement du poste, et s'arrête dès que l'application ferme son entrée.
 - Android : CSP stricte dans la WebView, aucun contenu distant chargé, liens externes ouverts dans le navigateur du téléphone, pas de permission au-delà du réseau.
+- Le main ne lit sur le poste que les fichiers que l'utilisateur a désignés (dépôt dans la fenêtre, sélecteur du système), liens symboliques résolus : un chemin venu de la page seule est refusé.
+- Aperçu de site et téléchargement d'image n'appellent jamais la boucle locale ni le lien-local, redirections et noms qui y mènent compris. Le réseau local (les noms en `.home`) reste permis.
+- Les rapports de problème et le journal des erreurs masquent les chemins personnels et ce qui ressemble à un secret.
+- Le serveur de correction n'est pas adopté si son port est tenu par un autre compte du poste, et il borne la taille et le nombre des demandes.
 - Les deux : le contenu des pages vient du NAS et n'est pas de confiance. Le Markdown est toujours rendu via le schéma TipTap, jamais injecté en HTML brut.
 
 

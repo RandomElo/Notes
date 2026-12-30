@@ -279,6 +279,21 @@ describe('SyncScheduler', () => {
     await vi.waitFor(() => expect(partage.contenu()['Notes/Alpha/page.md']).toBe('pendant le cycle\n'));
   });
 
+  it('relève en entier après un bouton « Synchroniser » pressé pendant un cycle', async () => {
+    const { sync, partage } = await monter();
+    await sync.synchroniser();
+    await sync.synchroniser();
+    let feuillesRelevees = 0;
+    partage.avantOperation = (operation, chemin) => void (operation === 'lister' && chemin === 'Notes/Alpha' && feuillesRelevees++);
+    await sync.synchroniser();
+    expect(feuillesRelevees).toBe(0);
+    const enCours = sync.synchroniser();
+    void sync.synchroniserEnEntier();
+    await enCours;
+    await sync.synchroniser();
+    expect(feuillesRelevees).toBe(1);
+  });
+
   it('rend le verrou d’une page quittée dès qu’elle est sur le NAS', async () => {
     const { sync, partage, local } = await monter();
     await sync.synchroniser();

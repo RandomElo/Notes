@@ -72,6 +72,8 @@ export class SyncScheduler {
   private cycleEnCours: Promise<void> | null = null;
   /** Un cycle a été demandé pendant qu'un autre tournait : il repart dès la fin de celui-ci. */
   private cycleDemande = false;
+  /** Le prochain cycle à partir relève le NAS en entier : un cycle déjà parti réécrirait sa mémoire. */
+  private releveEntierDemande = false;
   private minuteurDeModification: ReturnType<typeof setTimeout> | null = null;
   private minuteur: ReturnType<typeof setInterval> | null = null;
   /** Avant cette date, l'intervalle ne lance pas de cycle. Les autres déclencheurs ne l'attendent pas. */
@@ -106,9 +108,7 @@ export class SyncScheduler {
 
   /** Cycle demandé à la main (bouton « Synchroniser ») : le NAS est relevé en entier. */
   synchroniserEnEntier(): Promise<void> {
-    if (this.session !== null) {
-      this.session.memoire.releve = null;
-    }
+    this.releveEntierDemande = true;
     return this.demanderCycle();
   }
 
@@ -285,6 +285,10 @@ export class SyncScheduler {
       const local = this.dependances.localFs();
       if (session === null || local === null) {
         return;
+      }
+      if (this.releveEntierDemande) {
+        this.releveEntierDemande = false;
+        session.memoire.releve = null;
       }
       this.emettre(etatEnCours(this.etatCourant));
       const debut = this.maintenant();

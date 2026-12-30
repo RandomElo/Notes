@@ -17,8 +17,11 @@ Sur le desktop, quand relever le NAS est lent (par Tailscale, par exemple), le c
 
 Sur Android, un fichier déjà dans le cache s'affiche sans attendre la fin de la sync en cours ; un fichier absent est téléchargé après elle.
 
+Le relevé du NAS est incrémental : un dossier dont la date n'a pas changé garde sa liste au lieu d'être relu, six dossiers au plus sont lus à la fois. Un relevé complet est refait toutes les 60 s, au bouton « Synchroniser », et avant de croire à l'absence d'un fichier que l'index connaît. Un fichier réécrit sur place par un autre outil, sans que la date de son dossier bouge, est donc vu au bout de 60 s au plus. Une erreur dans un sous-dossier fait échouer tout le relevé. Après un transfert reporté ou en échec, le relevé suivant est complet ; un fichier laissé de côté (trop gros, noms qui ne diffèrent que par la casse) n'en demande pas. Le bouton pressé pendant un cycle vaut pour le cycle qui suit.
+
 Règles précises :
 
+- Un fichier de plus de 48 Mo n'est pas synchronisé : il reste où il est, le détail de la sync le signale, et son absence d'un relevé n'est jamais lue comme une suppression. Il ne suit pas sa page : si elle est renommée, déplacée ou supprimée de l'autre côté, son ancien dossier reste avec lui, et le détail de la sync demande de le déplacer à la main.
 - L'index retient, pour chaque fichier, sa date et sa taille des deux côtés au dernier passage, et l'empreinte SHA-256 du contenu. Un fichier n'a changé d'un côté que si sa date ou sa taille diffère ; si seul l'horodatage a bougé (contenu identique), rien n'est transféré.
 - Modifié d'un seul côté : il part de l'autre. Supprimé d'un côté et inchangé de l'autre : supprimé de l'autre. Supprimé d'un côté mais modifié de l'autre : la version modifiée revient. Modifié des deux côtés : les contenus sont comparés, et s'ils diffèrent, c'est un conflit (filet de sécurité ci-dessous).
 - Juste avant chaque transfert ou suppression, le fichier est revérifié des deux côtés : s'il a bougé depuis le relevé (frappe en cours), il est laissé au cycle suivant.
@@ -27,6 +30,7 @@ Règles précises :
 - Le NAS ne distingue pas les majuscules des minuscules. Un changement de casse (« courses » devenu « Courses ») est appliqué par un renommage, jamais par une suppression suivie d'un envoi. Deux noms qui ne diffèrent que par la casse sont laissés de côté et signalés.
 - Ne sont jamais transportés : les verrous `.lock`, les fichiers temporaires d'une écriture en cours (`.nom.xxxx.tmp`), la corbeille `.trash/` du NAS, et les fichiers du poste dont le nom serait refusé par SMB (signalés dans le détail de la sync).
 - Toute écriture sur le NAS passe par un fichier temporaire du même dossier, renommé ensuite : l'autre appareil ne lit jamais un fichier à moitié écrit.
+- Le NAS est reconnu par l'identité SMB qu'il annonce avant toute authentification, notée à la première connexion pour chaque adresse. Une autre identité à la même adresse : les identifiants ne sont pas envoyés et un message le dit. « Oublier le mot de passe » oublie aussi l'identité.
 - Une erreur réseau arrête le cycle, l'index garde ce qui a été fait. Des identifiants refusés arrêtent les essais automatiques jusqu'à la prochaine modification des réglages, pour ne pas faire verrouiller le compte par le NAS.
 
 ## Verrou distant par page
@@ -40,7 +44,7 @@ Fichier `.lock` (holder, pid, heartbeat) dans le dossier de la page sur le NAS. 
 | Verrou d'un autre appareil, heartbeat < 90 s | Lecture seule ; bouton « Forcer l'édition » sur desktop uniquement |
 | Verrou périmé (> 90 s) | Reprise automatique |
 
-Le `.lock` est un petit JSON : identifiant de l'appareil (tiré au hasard à l'installation et gardé dans les réglages locaux), nom de la machine, pid, heartbeat en date ISO. Un verrou illisible compte comme périmé. Le heartbeat est rafraîchi à chaque cycle.
+Le `.lock` est un petit JSON : identifiant de l'appareil (tiré au hasard à l'installation et gardé dans les réglages locaux), nom de la machine, pid, heartbeat en date ISO. Un verrou illisible compte comme périmé, comme un heartbeat daté de plus de 5 min dans le futur (horloge déréglée). Le heartbeat est rafraîchi à chaque cycle.
 
 Après avoir posé son verrou, un appareil le relit aussitôt puis une seconde fois une demi-seconde plus tard : si un autre l'a écrit entre-temps, il renonce. La seconde lecture couvre deux appareils qui posent en même temps et reliraient chacun le leur.
 
@@ -88,7 +92,7 @@ Le NAS parle SMB 3, c'est la version visée, avec chiffrement du transport. Les 
 
 Il est écrit en Go avec la lib `go-smb2` (Go pur), ce qui donne un exécutable unique d'environ 5 Mo sans aucune dépendance. Validé par un POC sur le NAS réel : SMB 3.1.1 imposé, signature exigée, chiffrement imposé, et environ une milliseconde par opération une fois la session ouverte.
 
-Le NAS est réglé sur « chiffrement défini par le client » : c'est au client de le demander. `go-smb2` ne sait pas le faire d'origine, il ne chiffre que si le serveur l'exige. Le projet embarque donc une copie de la lib avec un correctif d'une dizaine de lignes qui impose le chiffrement et refuse la connexion s'il n'est pas négocié. Vérifié sur le NAS : sans le correctif, aucune réponse chiffrée ; avec, toutes le sont, sans surcoût mesurable. Le correctif est à reporter à chaque mise à jour de la lib.
+Le NAS est réglé sur « chiffrement défini par le client » : c'est au client de le demander. `go-smb2` ne sait pas le faire d'origine, il ne chiffre que si le serveur l'exige. Le projet embarque donc une copie de la lib avec un correctif d'une dizaine de lignes qui impose le chiffrement et refuse la connexion s'il n'est pas négocié ou si une réponse arrive en clair, ce que l'application dit comme un chiffrement absent. Vérifié sur le NAS : sans le correctif, aucune réponse chiffrée ; avec, toutes le sont, sans surcoût mesurable. Le correctif est à reporter à chaque mise à jour de la lib.
 
 Un module natif Node lié à `libsmbclient` est écarté : il faudrait embarquer toute la chaîne de bibliothèques Samba et le recompiler à chaque version d'Electron. Dans tous les cas, le client reste derrière l'interface `RemoteFs`, donc remplaçable sans toucher à la sync.
 
