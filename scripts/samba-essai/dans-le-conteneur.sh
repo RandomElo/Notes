@@ -23,6 +23,8 @@ cat > /etc/samba/smb.conf <<CONF
   read only = no
   valid users = utilisateur
 CONF
+# Lu dans le dossier monté, pas en variable : « docker inspect » la montrerait.
+MOT_DE_PASSE="$(sed -n 's/^mot de passe : //p' /etat/acces.txt)"
 printf '%s\n%s\n' "$MOT_DE_PASSE" "$MOT_DE_PASSE" | smbpasswd -s -a utilisateur >/dev/null
 ( while true; do smbstatus 2>/dev/null > /etat/smbstatus.txt.tmp && mv /etat/smbstatus.txt.tmp /etat/smbstatus.txt; chown "$UID_HOTE" /etat/smbstatus.txt 2>/dev/null; sleep 2; done ) &
 exec smbd --foreground --no-process-group --debug-stdout

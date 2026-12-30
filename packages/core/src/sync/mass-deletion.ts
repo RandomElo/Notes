@@ -1,5 +1,6 @@
 import type { LocalFs } from '../fs/local-fs';
 import { estDansDossier, joindreChemins, nomDeBase } from '../fs/paths';
+import { tailleMaxDeFichier } from '../fs/remote-fs';
 import type { RemoteFs } from '../fs/remote-fs';
 import { dossierCorbeille, listerCorbeille, stockageDistant, stockageLocal } from '../trash/trash';
 import { fichierOrdre } from '../vault/order';
@@ -29,6 +30,7 @@ export interface SuppressionsEnMasse {
 interface Contexte {
   local: LocalFs;
   distant: RemoteFs;
+  empreinte?: (octets: Uint8Array) => string;
 }
 
 /** null si le cycle peut supprimer. */
@@ -81,12 +83,12 @@ async function sansLesDeplaces(contexte: Contexte, cote: 'local' | 'distant', ma
     const connu = index.fichiers[chemin];
     if (connu !== undefined && memeTampon(entree, connu[cote])) {
       presents.add(connu.hash);
-    } else if (tailles.has(entree.taille)) {
+    } else if (tailles.has(entree.taille) && entree.taille <= tailleMaxDeFichier) {
       const lecture = cote === 'local' ? contexte.local.lireOctets(chemin) : contexte.distant.lire(chemin);
       // Illisible ou disparu entre-temps : il ne prouve rien.
       const octets = await lecture.catch(() => null);
       if (octets !== null) {
-        presents.add(sha256(octets));
+        presents.add((contexte.empreinte ?? sha256)(octets));
       }
     }
   }

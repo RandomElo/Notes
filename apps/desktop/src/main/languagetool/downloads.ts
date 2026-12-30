@@ -18,6 +18,15 @@ export interface ArchiveATelecharger {
   niveauxRetires: number;
 }
 
+/**
+ * Versions de LanguageTool qu'une mise à jour peut installer, avec leur empreinte SHA-256 relevée à la main :
+ * LanguageTool n'en publie pas, et une archive sans empreinte n'est jamais téléchargée ni lancée. Ajouter une
+ * version ici après l'avoir téléchargée et vérifiée.
+ */
+export const empreintesDeLanguageTool: Readonly<Record<string, string>> = {
+  '6.6': '53600506b399bb5ffe1e4c8dec794fd378212f14aaf38ccef9b6f89314d11631',
+};
+
 export const archives: readonly ArchiveATelecharger[] = [
   {
     dossier: 'java',
@@ -33,7 +42,7 @@ export const archives: readonly ArchiveATelecharger[] = [
     libelle: 'LanguageTool 6.6',
     adresse: 'https://languagetool.org/download/LanguageTool-6.6.zip',
     taille: 251_998_221,
-    empreinte: '53600506b399bb5ffe1e4c8dec794fd378212f14aaf38ccef9b6f89314d11631',
+    empreinte: empreintesDeLanguageTool['6.6']!,
     format: 'zip',
     niveauxRetires: 1,
   },

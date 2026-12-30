@@ -21,6 +21,7 @@ sortie="$racine/apps/desktop/resources/whisper"
 version_whisper="1.9.5"
 empreinte_whisper="ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720"
 version_cmake="4.4.4"
+empreinte_cmake="e5bb807f7728cb60cd8b27ebc97a2edb469b68655f21e844a600c3575b76f5bb"
 version_vulkan="1.4.363.0"
 empreinte_vulkan="197962f5cbf80baf2775a03336a01cee7c8745686c65aaa70d3f751ade4d7e43"
 signature="whisper.cpp $version_whisper, Vulkan, toutes variantes de processeur"
@@ -54,11 +55,8 @@ telecharger() {
 	fi
 }
 
-# cmake : l'empreinte vient du fichier SHA-256 publié avec la version.
+# cmake : empreinte relevée dans le fichier SHA-256 publié avec la version, puis figée ici.
 archive_cmake="cmake-$version_cmake-linux-x86_64.tar.gz"
-curl --fail --location --silent --show-error --output cmake.sha256 "https://github.com/Kitware/CMake/releases/download/v$version_cmake/cmake-$version_cmake-SHA-256.txt"
-empreinte_cmake="$(grep " $archive_cmake\$" cmake.sha256 | cut -d' ' -f1)"
-[[ -n "$empreinte_cmake" ]] || { echo "erreur : empreinte de cmake introuvable" >&2; exit 1; }
 telecharger "$archive_cmake" "https://github.com/Kitware/CMake/releases/download/v$version_cmake/$archive_cmake" "$empreinte_cmake"
 telecharger "vulkansdk-$version_vulkan.tar.xz" "https://sdk.lunarg.com/sdk/download/$version_vulkan/linux/vulkansdk-linux-x86_64-$version_vulkan.tar.xz" "$empreinte_vulkan"
 telecharger "whisper.cpp-$version_whisper.tar.gz" "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v$version_whisper.tar.gz" "$empreinte_whisper"

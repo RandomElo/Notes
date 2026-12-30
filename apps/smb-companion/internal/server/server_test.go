@@ -18,7 +18,8 @@ type fauxBackend struct {
 	ferme    bool
 }
 
-func (f *fauxBackend) Ping() error { return nil }
+func (f *fauxBackend) Identite() string { return "00112233" }
+func (f *fauxBackend) Ping() error      { return nil }
 func (f *fauxBackend) InfosSession() protocol.SessionInfo {
 	return protocol.SessionInfo{Dialecte: "SMB 3.1.1", Signature: true, Chiffrement: true}
 }

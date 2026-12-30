@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -59,7 +60,6 @@ func TestDeconnecterFermeLaSession(t *testing.T) {
 }
 
 func TestLigneTropLongueRepondUnEchecEtContinue(t *testing.T) {
-	t.Skip("BUG audit M1 / NO-D3 : le compagnon quitte au lieu de répondre un échec")
 	entree := io.MultiReader(strings.NewReader(strings.Repeat("a", tailleMaxLigne+1)+"\n"), strings.NewReader(`{"id":2,"op":"ping"}`+"\n"))
 	sortie, err := servirAvec(t, nil, entree)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -67,5 +67,31 @@ func TestLigneTropLongueRepondUnEchecEtContinue(t *testing.T) {
 	}
 	if !strings.Contains(sortie, `"id":2`) {
 		t.Fatalf("la requête suivante doit être traitée : %q", sortie)
+	}
+}
+
+func TestLigneTropLongueRepondAvecSonIdentifiant(t *testing.T) {
+	entree := io.MultiReader(strings.NewReader(`{"id":7,"op":"ecrire","contenu":"`), strings.NewReader(strings.Repeat("a", tailleMaxLigne+1)+`"}`+"\n"))
+	sortie, err := servirAvec(t, nil, entree)
+	if err != nil || !strings.Contains(sortie, `"id":7,"ok":false`) {
+		t.Fatalf("échec attendu pour la requête 7 : %q %v", sortie, err)
+	}
+}
+
+func TestListagesDeFrontPuisEcritureSeule(t *testing.T) {
+	backend := &fauxBackend{fichiers: map[string][]byte{}}
+	connecter := func(context.Context, protocol.Credentials) (Backend, error) { return backend, nil }
+	requetes := connexion + "\n"
+	for id := 2; id <= 40; id++ {
+		requetes += fmt.Sprintf(`{"id":%d,"op":"lister","chemin":""}`, id) + "\n"
+	}
+	requetes += `{"id":41,"op":"ecrire","chemin":"a","contenu":""}` + "\n"
+	sortie, err := servirAvec(t, connecter, strings.NewReader(requetes))
+	lignes := strings.Split(strings.TrimSpace(sortie), "\n")
+	if err != nil || len(lignes) != 41 {
+		t.Fatalf("41 réponses attendues : %d %v", len(lignes), err)
+	}
+	if !strings.HasPrefix(lignes[40], `{"id":41,`) {
+		t.Fatalf("l'écriture doit répondre après les listages : %q", lignes[40])
 	}
 }

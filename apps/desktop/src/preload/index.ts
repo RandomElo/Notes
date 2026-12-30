@@ -55,7 +55,14 @@ const api: NotesApi = {
   enregistrerPage: (demande) => ipcRenderer.invoke(canaux.enregistrerPage, demande),
   enregistrerLargeursDesTableaux: (demande) => ipcRenderer.invoke(canaux.enregistrerLargeursDesTableaux, demande),
   // Le chemin d'un fichier déposé ne se lit plus sur l'objet File : seul le preload peut le demander.
-  cheminDuFichier: (fichier) => webUtils.getPathForFile(fichier),
+  cheminDuFichier: (fichier) => {
+    // Seul un vrai fichier déposé a un chemin : le main ne lira que ceux désignés ainsi.
+    const chemin = webUtils.getPathForFile(fichier);
+    if (chemin !== '') {
+      ipcRenderer.send(canaux.designerFichier, chemin);
+    }
+    return chemin;
+  },
   creerPagesDepuisMarkdown: (demande) => ipcRenderer.invoke(canaux.creerPagesDepuisMarkdown, demande),
   markdownAAjouter: (demande) => ipcRenderer.invoke(canaux.markdownAAjouter, demande),
   listerConflits: (demande) => ipcRenderer.invoke(canaux.listerConflits, demande),

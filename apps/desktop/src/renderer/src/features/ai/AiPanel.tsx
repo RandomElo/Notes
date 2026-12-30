@@ -63,6 +63,16 @@ function CetteMachine({ etat }: { etat: AiState }) {
   );
 }
 
+/** Vrai pour une adresse en http hors de ce poste : le texte y part en clair. */
+function httpVersUneAutreMachine(adresse: string): boolean {
+  try {
+    const url = new URL(adresse);
+    return url.protocol === 'http:' && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Fonctions IA dans les réglages (docs/spec/ia.md) : ce que la carte permet, Ollama,
  * modèle par fonction, consignes. Tout est propre à ce poste.
@@ -136,6 +146,11 @@ export function AiPanel({ surHistorique }: { surHistorique: () => void }) {
           </div>
           {boutonVerifier}
         </div>
+        {httpVersUneAutreMachine(brouillon.adresseOllama) && (
+          <p role="status" className="text-alerte text-xs">
+            Cette adresse n’est pas sur ce poste et n’est pas chiffrée (http) : le texte des pages y circule en clair.
+          </p>
+        )}
         {etat.ollama === 'injoignable' ? (
           <div className="space-y-1">
             <p role="status" className="text-alerte">

@@ -19,6 +19,7 @@ export class MemoryRemoteFs implements RemoteFs {
   private readonly fichiers = new Map<string, Uint8Array>();
   private readonly dossiers = new Set<string>(['']);
   private readonly dates = new Map<string, number>();
+  private readonly datesDesDossiers = new Map<string, number>();
   private horloge = 1_000_000;
   /** Vrai : toute opération échoue comme si le NAS était injoignable. */
   panne = false;
@@ -40,20 +41,29 @@ export class MemoryRemoteFs implements RemoteFs {
   poser(chemin: string, contenu: string | Uint8Array): void {
     chemin = this.reel(chemin);
     for (let parent = dossierParent(chemin); parent !== ''; parent = dossierParent(parent)) {
-      this.dossiers.add(parent);
+      this.ajouterDossier(parent);
     }
+    // Comme une écriture atomique : le dossier change de date même si le fichier existait.
+    this.toucher(dossierParent(chemin));
     this.fichiers.set(chemin, typeof contenu === 'string' ? versOctets(contenu) : contenu.slice());
     this.dates.set(chemin, this.horloge++);
   }
 
   /** Retire un fichier ou un dossier entier sans passer par l'interface. */
   retirer(chemin: string): void {
+    this.toucher(dossierParent(chemin));
     for (const fichier of [...this.fichiers.keys()].filter((f) => estDansDossier(f, chemin))) {
       this.fichiers.delete(fichier);
     }
     for (const dossier of [...this.dossiers].filter((d) => d !== '' && estDansDossier(d, chemin))) {
       this.dossiers.delete(dossier);
     }
+  }
+
+  /** Réécrit un fichier sur place, comme un autre outil : la date du dossier ne bouge pas. */
+  reecrireSurPlace(chemin: string, contenu: string): void {
+    this.fichiers.set(chemin, versOctets(contenu));
+    this.dates.set(chemin, this.horloge++);
   }
 
   contenu(): Record<string, string> {
@@ -71,7 +81,7 @@ export class MemoryRemoteFs implements RemoteFs {
     if (contenu !== undefined) {
       return { nom: nomDeBase(chemin), estDossier: false, taille: contenu.length, modifieLe: this.dates.get(chemin) ?? 0 };
     }
-    return this.dossiers.has(chemin) ? { nom: nomDeBase(chemin), estDossier: true, taille: 0, modifieLe: 0 } : null;
+    return this.dossiers.has(chemin) ? { nom: nomDeBase(chemin), estDossier: true, taille: 0, modifieLe: this.datesDesDossiers.get(chemin) ?? 0 } : null;
   }
 
   async lister(chemin: string): Promise<RemoteEntry[]> {
@@ -83,7 +93,7 @@ export class MemoryRemoteFs implements RemoteFs {
     const entrees: RemoteEntry[] = [];
     for (const dossier of this.dossiers) {
       if (dossier !== '' && dossierParent(dossier) === chemin) {
-        entrees.push({ nom: nomDeBase(dossier), estDossier: true, taille: 0, modifieLe: 0 });
+        entrees.push({ nom: nomDeBase(dossier), estDossier: true, taille: 0, modifieLe: this.datesDesDossiers.get(dossier) ?? 0 });
       }
     }
     for (const [fichier, contenu] of this.fichiers) {
@@ -112,6 +122,7 @@ export class MemoryRemoteFs implements RemoteFs {
     }
     this.fichiers.set(chemin, contenu.slice());
     this.dates.set(chemin, this.horloge++);
+    this.toucher(dossierParent(chemin));
     this.ecritures++;
   }
 
@@ -122,7 +133,7 @@ export class MemoryRemoteFs implements RemoteFs {
       throw new RemoteFsError('existe_deja', `Un fichier porte déjà ce nom : ${chemin}`);
     }
     for (let dossier = chemin; dossier !== ''; dossier = dossierParent(dossier)) {
-      this.dossiers.add(dossier);
+      this.ajouterDossier(dossier);
     }
   }
 
@@ -132,6 +143,8 @@ export class MemoryRemoteFs implements RemoteFs {
     // Le parent de la destination est résolu, son nom est pris tel quel : c'est ce qui change la casse.
     vers = joindreChemins(this.reel(dossierParent(vers)), nomDeBase(vers));
     const contenu = this.fichiers.get(chemin);
+    this.toucher(dossierParent(chemin));
+    this.toucher(dossierParent(vers));
     if (contenu !== undefined) {
       const date = this.dates.get(chemin) ?? this.horloge++;
       this.fichiers.delete(chemin);
@@ -143,6 +156,7 @@ export class MemoryRemoteFs implements RemoteFs {
       for (const dossier of [...this.dossiers].filter((d) => estDansDossier(d, chemin))) {
         this.dossiers.delete(dossier);
         this.dossiers.add(deplacer(dossier));
+        this.datesDesDossiers.set(deplacer(dossier), this.datesDesDossiers.get(dossier) ?? this.horloge++);
       }
       for (const [fichier, texte] of [...this.fichiers].filter(([f]) => estDansDossier(f, chemin))) {
         const date = this.dates.get(fichier) ?? this.horloge++;
@@ -160,6 +174,7 @@ export class MemoryRemoteFs implements RemoteFs {
     this.avant('supprimer', chemin);
     chemin = this.reel(chemin);
     if (this.fichiers.delete(chemin)) {
+      this.toucher(dossierParent(chemin));
       this.ecritures++;
       return;
     }
@@ -171,7 +186,22 @@ export class MemoryRemoteFs implements RemoteFs {
       throw new RemoteFsError('dossier_non_vide', `Le dossier n'est pas vide : ${chemin}`);
     }
     this.dossiers.delete(chemin);
+    this.toucher(dossierParent(chemin));
     this.ecritures++;
+  }
+
+  private ajouterDossier(chemin: string): void {
+    if (!this.dossiers.has(chemin)) {
+      this.dossiers.add(chemin);
+      this.datesDesDossiers.set(chemin, this.horloge++);
+      this.toucher(dossierParent(chemin));
+    }
+  }
+
+  private toucher(dossier: string): void {
+    if (dossier !== '' && this.dossiers.has(dossier)) {
+      this.datesDesDossiers.set(dossier, this.horloge++);
+    }
   }
 
   /** Le chemin tel qu'il est stocké : sans distinction de casse, chaque segment reprend le nom existant. */

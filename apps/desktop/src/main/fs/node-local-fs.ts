@@ -41,8 +41,16 @@ export class NodeLocalFs implements LocalFs {
         if (entree.isDirectory()) {
           entrees.push({ nom: entree.name, estDossier: true, taille: 0, modifieLe: 0 });
         } else if (entree.isFile()) {
-          const stats = await lstat(join(dossier, entree.name));
-          entrees.push({ nom: entree.name, estDossier: false, taille: stats.size, modifieLe: Math.round(stats.mtimeMs) });
+          // Disparu entre le listage et la lecture de ses dates (temporaire renommé) : il n'est plus là.
+          const stats = await lstat(join(dossier, entree.name)).catch((erreur: unknown) => {
+            if (codeDe(erreur) === 'ENOENT') {
+              return null;
+            }
+            throw erreur;
+          });
+          if (stats !== null) {
+            entrees.push({ nom: entree.name, estDossier: false, taille: stats.size, modifieLe: Math.round(stats.mtimeMs) });
+          }
         }
       }
       return entrees;

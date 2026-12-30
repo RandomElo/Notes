@@ -21,8 +21,7 @@ describe('flux Ollama : lignes douteuses', () => {
     expect((await discuterAvecOllama(await ollama(`pas du json\n${fin}`), demande())).texte).toBe('ok');
   });
 
-  // BUG (audit m3 / NO-D6, V19) : une ligne « null » est signalée comme « Ollama injoignable ».
-  it.skip('BUG : ignore une ligne « null »', async () => {
+  it('ignore une ligne « null »', async () => {
     expect((await discuterAvecOllama(await ollama(`null\n${fin}`), demande())).texte).toBe('ok');
   });
 });

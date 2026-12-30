@@ -15,8 +15,7 @@ vi.mock('node:fs/promises', async (importer) => {
 });
 
 describe('NodeLocalFs : fichier disparu pendant le listage', () => {
-  // BUG (audit m1 / NO-D4) : tout le listage échoue, les fichiers passent pour supprimés.
-  it.skip('BUG : ignore le fichier disparu et liste les autres', async () => {
+  it('ignore le fichier disparu et liste les autres', async () => {
     const racine = await mkdtemp(join(tmpdir(), 'notes-lstat-'));
     await writeFile(join(racine, 'parti.md'), 'x');
     await writeFile(join(racine, 'reste.md'), 'y');

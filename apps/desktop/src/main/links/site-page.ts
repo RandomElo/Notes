@@ -10,19 +10,57 @@ const entites: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"',
 function decoderEntites(texte: string): string {
   return texte.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (tout, code: string) => {
     if (code.startsWith('#x') || code.startsWith('#X')) {
-      return String.fromCodePoint(Number.parseInt(code.slice(2), 16));
+      return caractere(Number.parseInt(code.slice(2), 16), tout);
     }
     if (code.startsWith('#')) {
-      return String.fromCodePoint(Number.parseInt(code.slice(1), 10));
+      return caractere(Number.parseInt(code.slice(1), 10), tout);
     }
     return entites[code.toLowerCase()] ?? tout;
   });
 }
 
+/** Le caractère de ce point de code, ou le texte d'origine s'il n'en désigne aucun. */
+function caractere(point: number, brut: string): string {
+  return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff) ? String.fromCodePoint(point) : brut;
+}
+
+/** Au-delà, une balise n'est pas lue : ni un titre ni une favicon ne sont aussi longs. */
+const longueurMaxDUneBalise = 2_000;
+/** Titre brut examiné, avant d'être resserré et coupé à 200 caractères. */
+const longueurMaxDUnTitre = 2_000;
+
+/**
+ * Les balises ouvrantes de ce nom, en un seul passage : la page vient d'un site quelconque, une expression
+ * régulière sur la balise entière se relancerait à chaque « <meta » d'un document mal formé.
+ */
+function* balises(html: string, nom: string): Generator<{ texte: string; fin: number }> {
+  const debut = new RegExp(`<${nom}\\b`, 'gi');
+  for (let trouve = debut.exec(html); trouve !== null; trouve = debut.exec(html)) {
+    const fin = html.indexOf('>', trouve.index);
+    if (fin === -1) {
+      return;
+    }
+    if (fin - trouve.index < longueurMaxDUneBalise) {
+      yield { texte: html.slice(trouve.index, fin + 1), fin: fin + 1 };
+    }
+    debut.lastIndex = fin + 1;
+  }
+}
+
+function contenuDuTitre(html: string): string | null {
+  for (const { fin } of balises(html, 'title')) {
+    const fermeture = /<\/title>/gi;
+    fermeture.lastIndex = fin;
+    const trouve = fermeture.exec(html);
+    return trouve === null ? null : html.slice(fin, Math.min(trouve.index, fin + longueurMaxDUnTitre));
+  }
+  return null;
+}
+
 /** Attributs d'une balise ouvrante, noms en minuscules. */
 function attributs(balise: string): Record<string, string> {
   const trouves: Record<string, string> = {};
-  for (const [, nom = '', guillemets, simples, nu] of balise.matchAll(/([a-zA-Z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+  for (const [, nom = '', guillemets, simples, nu] of balise.matchAll(/(?<![a-zA-Z:-])([a-zA-Z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
     trouves[nom.toLowerCase()] = decoderEntites(guillemets ?? simples ?? nu ?? '');
   }
   return trouves;
@@ -35,14 +73,14 @@ function attributs(balise: string): Record<string, string> {
  */
 export function titreDeLaPage(html: string): string | null {
   let titre: string | null = null;
-  for (const [balise] of html.matchAll(/<meta\b[^>]*>/gi)) {
+  for (const { texte: balise } of balises(html, 'meta')) {
     const attrs = attributs(balise);
     if ((attrs['property'] ?? attrs['name']) === 'og:title' && attrs['content'] !== undefined) {
-      titre = attrs['content'];
+      titre = attrs['content'].slice(0, longueurMaxDUnTitre);
       break;
     }
   }
-  titre ??= /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? null;
+  titre ??= contenuDuTitre(html);
   const propre = titre === null ? '' : decoderEntites(titre).replace(/\s+/g, ' ').replace(/^[\s|·•:–—-]+|[\s|·•:–—-]+$/g, '');
   return propre === '' ? null : [...propre].slice(0, 200).join('');
 }
@@ -54,7 +92,7 @@ export function titreDeLaPage(html: string): string | null {
  */
 export function adressesDeFavicon(html: string, adresseDeLaPage: string): string[] {
   const candidates: { adresse: string; rang: number }[] = [];
-  for (const [balise] of html.matchAll(/<link\b[^>]*>/gi)) {
+  for (const { texte: balise } of balises(html, 'link')) {
     const attrs = attributs(balise);
     const rel = (attrs['rel'] ?? '').toLowerCase().split(/\s+/);
     if (attrs['href'] === undefined || !(rel.includes('icon') || rel.includes('apple-touch-icon'))) {

@@ -1,4 +1,5 @@
 import { appendFileSync, renameSync, statSync } from 'node:fs';
+import { masquer } from './mask';
 
 /**
  * Journal des erreurs (docs/spec/architecture.md, « Journal des erreurs ») :
@@ -33,7 +34,7 @@ export function texteDeLEntree(entree: ErrorEntry, version: string, date: Date):
   if (detail !== '') {
     lignes.push(...detail.split(/\r?\n/).map((ligne) => `    ${ligne}`));
   }
-  return `${lignes.join('\n')}\n`;
+  return masquer(`${lignes.join('\n')}\n`);
 }
 
 export class ErrorLog {

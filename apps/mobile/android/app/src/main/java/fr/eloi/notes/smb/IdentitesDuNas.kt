@@ -18,5 +18,10 @@ class IdentitesDuNas(context: Context) : IdentitesConnues {
         }
     }
 
+    /** Avec le mot de passe (« Oublier le mot de passe ») : la prochaine connexion reconnaîtra le NAS à nouveau. */
+    fun oublier() {
+        preferences.edit().clear().apply()
+    }
+
     private fun cle(hote: String) = "identite:" + hote.lowercase()
 }

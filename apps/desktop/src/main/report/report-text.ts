@@ -3,6 +3,8 @@
  * forme, et le texte du rapport qui en sort. Le rapport reste sur le poste : un dossier dans le profil.
  */
 
+import { masquer } from '../errors/mask';
+
 export const tailleMaxDesEvenements = 3 * 1024 * 1024;
 export const tailleMaxDeLaDescription = 20_000;
 export const tailleMaxDeLaPage = 2 * 1024 * 1024;
@@ -105,5 +107,5 @@ export function texteDuRapport({ rapport, environnement, principal, fichiers }: 
   if (fichiers.length > 0) {
     lignes.push('', '## Fichiers joints', '', ...fichiers.map((fichier) => `- ${fichier}`));
   }
-  return `${lignes.join('\n')}\n`;
+  return masquer(`${lignes.join('\n')}\n`);
 }

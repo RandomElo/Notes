@@ -154,6 +154,10 @@ export async function discuterAvecOllama(adresse: string, demande: ChatRequest):
       } catch {
         continue;
       }
+      // « null » est du JSON valide, mais ne porte rien.
+      if (typeof morceau !== 'object' || morceau === null) {
+        continue;
+      }
       if (typeof morceau.error === 'string') {
         throw new AiError('reponse', `Ollama s'est arrêté : ${morceau.error.slice(0, 200)}`);
       }

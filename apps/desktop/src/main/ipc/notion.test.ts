@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DesignatedFiles } from '../security/designated-files';
 import { SettingsStore } from '../settings/settings-store';
 import { VaultService } from '../vault/vault-service';
 import { creerHandlersNotion } from './notion';
@@ -18,10 +19,12 @@ async function monter() {
   const vaultHandlers = creerHandlersVault({ vault, choisirDossier: async () => join(base, 'vault') });
   await vaultHandlers.choisirDossier();
   const signaler = vi.fn();
-  const handlers = creerHandlersNotion({ vault, enSerie: vaultHandlers.enSerie, dossierTemporaire: () => temporaire, choisirArchives: async () => [], signalerAvancement: signaler });
+  const autorises = new DesignatedFiles();
+  const handlers = creerHandlersNotion({ vault, enSerie: vaultHandlers.enSerie, dossierTemporaire: () => temporaire, choisirArchives: async () => [], signalerAvancement: signaler, autorises });
   const archive = async (nom: string, fichiers: Record<string, string>): Promise<string> => {
     const chemin = join(base, nom);
     await writeFile(chemin, zipSync(Object.fromEntries(Object.entries(fichiers).map(([cle, texte]) => [cle, strToU8(texte)]))));
+    autorises.designer([chemin]);
     return chemin;
   };
   return { handlers, temporaire, racine: join(base, 'vault'), archive, signaler };

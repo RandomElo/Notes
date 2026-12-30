@@ -35,7 +35,8 @@ class MemoUploadWorker(context: Context, parametres: WorkerParameters) : Corouti
         if (memos.isEmpty()) return@withContext Result.success()
         val reglages = lireReglages(applicationContext) ?: return@withContext Result.success()
         val coffre = SecretStore(applicationContext)
-        val mot = coffre.lire() ?: return@withContext Result.success()
+        val destinataire = SecretStore.destinataire(reglages.smb.hotes, reglages.smb.utilisateur)
+        val mot = coffre.lire(destinataire) ?: return@withContext Result.success()
         val smb = SmbSession(IdentitesDuNas(applicationContext))
         try {
             try {
@@ -44,7 +45,7 @@ class MemoUploadWorker(context: Context, parametres: WorkerParameters) : Corouti
                 mot.fill('\u0000')
             }
             // Coupure en cours d'envoi : la session est rouverte avec le mot de passe relu, et l'échec reste « injoignable ».
-            smb.avecDisque({ coffre.lire() }) { disque ->
+            smb.avecDisque({ coffre.lire(it) }) { disque ->
                 val dossier = dossierDesMemos(reglages.dossierVault)
                 SmbSession.creerDossier(disque, dossier)
                 envoyer(memos, dossier, { SmbSession.infos(disque, it) != null }, { chemin, contenu -> SmbSession.ecrire(disque, chemin, contenu) })

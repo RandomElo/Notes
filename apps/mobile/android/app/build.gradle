@@ -37,8 +37,23 @@ android {
             excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF', 'META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*']
         }
     }
+    // Clé de signature hors du dépôt : son emplacement et ses mots de passe viennent de l'environnement
+    // (scripts/build-android.sh les lit aussi dans .env).
+    def clef = System.getenv('NOTES_ANDROID_CLE')
+    signingConfigs {
+        release {
+            if (clef) {
+                storeFile = file(clef)
+                storePassword = System.getenv('NOTES_ANDROID_CLE_MOT_DE_PASSE')
+                keyAlias = System.getenv('NOTES_ANDROID_CLE_ALIAS') ?: 'notes'
+                // Un magasin PKCS12 (celui de keytool par défaut) n'a qu'un mot de passe.
+                keyPassword = System.getenv('NOTES_ANDROID_CLE_MOT_DE_PASSE')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (clef) signingConfig = signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

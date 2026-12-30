@@ -55,7 +55,14 @@ function compteur(surOctets: (total: number) => void): Transform {
 export async function extraireTarGz({ fichier, destination, niveauxRetires, surProgression, signal }: Extraction): Promise<void> {
   await mkdir(destination, { recursive: true });
   // tar refuse de lui-même les chemins absolus et les « .. » (preservePaths faux), et ne suit pas les liens hors du dossier.
-  await pipeline(createReadStream(fichier), compteur(surProgression), extraireTar({ cwd: destination, strip: niveauxRetires }), { signal });
+  await pipeline(
+    createReadStream(fichier),
+    compteur(surProgression),
+    async (source: AsyncIterable<Buffer>) => {
+      await extraireTar({ cwd: destination, strip: niveauxRetires, input: source });
+    },
+    { signal },
+  );
 }
 
 function ouvrirZip(fichier: string): Promise<ZipFile> {

@@ -5,6 +5,7 @@ import type { NotionAnalysisResult, NotionDatabaseChoice, NotionImportResult, No
 import { extraireArchives } from '../notion/notion-archive';
 import { analyserExport, apercuDePage, importerExport, titreDeLaPage } from '../notion/notion-import';
 import type { NotionExport } from '../notion/notion-import';
+import type { DesignatedFiles } from '../security/designated-files';
 import type { VaultService } from '../vault/vault-service';
 import { champs } from './vault';
 
@@ -15,6 +16,8 @@ export interface NotionHandlersDependencies {
   dossierTemporaire: () => string;
   choisirArchives: () => Promise<string[]>;
   signalerAvancement: (avancement: NotionProgress) => void;
+  /** Fichiers désignés par l'utilisateur, les seuls lus. */
+  autorises: DesignatedFiles;
 }
 
 const choixPossibles: readonly NotionDatabaseChoice[] = ['tableau-et-pages', 'pages', 'tableau', 'ignorer'];
@@ -44,7 +47,7 @@ const message = (erreur: unknown): string => (erreur instanceof Error ? erreur.m
  * avec son dossier temporaire jusqu'à l'import ou l'abandon. Les archives
  * viennent du sélecteur de fichiers ; leurs chemins sont revérifiés.
  */
-export function creerHandlersNotion({ vault, enSerie, dossierTemporaire, choisirArchives, signalerAvancement }: NotionHandlersDependencies) {
+export function creerHandlersNotion({ vault, enSerie, dossierTemporaire, choisirArchives, signalerAvancement, autorises }: NotionHandlersDependencies) {
   let analyse: NotionExport | null = null;
   let enCours = false;
   let arrete = false;
@@ -58,11 +61,15 @@ export function creerHandlersNotion({ vault, enSerie, dossierTemporaire, choisir
   };
 
   return {
-    choisir: (): Promise<string[]> => choisirArchives(),
+    choisir: async (): Promise<string[]> => {
+      const choisies = await choisirArchives();
+      autorises.designer(choisies);
+      return choisies;
+    },
 
     analyser: async (demande: unknown): Promise<NotionAnalysisResult> => {
       const { archives } = champs(demande);
-      if (!Array.isArray(archives) || archives.length === 0 || archives.length > maxArchives || !archives.every((archive) => typeof archive === 'string' && isAbsolute(archive) && /\.zip$/i.test(archive))) {
+      if (!Array.isArray(archives) || archives.length === 0 || archives.length > maxArchives || !archives.every((archive) => typeof archive === 'string' && isAbsolute(archive) && /\.zip$/i.test(archive) && autorises.contient(archive))) {
         return { ok: false, erreur: 'Choisis un ou plusieurs fichiers .zip exportés de Notion.' };
       }
       if (enCours) {

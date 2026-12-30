@@ -8,6 +8,7 @@ import type { AiSettings, Base, BaseConfig, BrokenMention, ConflictVersions, Ign
  * doit avoir son handler dans src/main/ipc/ et sa méthode dans le preload.
  */
 export const canaux = {
+  designerFichier: 'fichiers:designer',
   version: 'app:version',
   reduireFenetre: 'fenetre:reduire',
   basculerAgrandissementFenetre: 'fenetre:basculer-agrandissement',

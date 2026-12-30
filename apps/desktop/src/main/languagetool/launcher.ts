@@ -23,6 +23,12 @@ export function reglagesDuServeur(dossier: string): string {
     'maxPipelinePoolSize=50',
     'pipelineExpireTimeInSeconds=3600',
     'cacheSize=1000',
+    // Le serveur répond à tout programme du poste : ces limites l'empêchent d'être saturé. Larges pour
+    // l'extension du navigateur et pour Notes, qui envoie un bloc par requête à l'ouverture d'une page.
+    'maxTextLength=100000',
+    'maxCheckTimeMillis=30000',
+    'requestLimit=1200',
+    'requestLimitPeriodInSeconds=60',
     `languageModel=${join(dossier, 'ngrammes')}`,
     '',
   ].join('\n');

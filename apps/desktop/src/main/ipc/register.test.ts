@@ -10,7 +10,7 @@ const noms = (texte: string, motif: RegExp): string[] => [...texte.matchAll(moti
 
 describe('contrat IPC', () => {
   it('branche chaque canal une fois et une seule dans le main', async () => {
-    const branches = noms(await lire('./register.ts'), /brancher\(canaux\.(\w+)/g);
+    const branches = noms(await lire('./register.ts'), /(?:brancher|ecouter)\(canaux\.(\w+)/g);
     expect([...branches].sort()).toEqual(Object.keys(canaux).sort());
   });
 

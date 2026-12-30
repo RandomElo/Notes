@@ -27,11 +27,12 @@ class SmbPlugin : Plugin() {
         val hotes = listOfNotNull(texte(call, "hote"), call.getString("hoteTailscale")?.trim()?.takeIf { it.isNotEmpty() }).distinct()
         val reglages = ReglagesSmb(hotes, texte(call, "partage"), texte(call, "utilisateur"))
         val saisi = call.getString("motDePasse")?.toCharArray()
-        val mot = saisi ?: coffre.lire() ?: throw ErreurSmb("identifiants_refuses", "Aucun mot de passe enregistré.")
+        val destinataire = SecretStore.destinataire(reglages.hotes, reglages.utilisateur)
+        val mot = saisi ?: coffre.lire(destinataire) ?: throw ErreurSmb("identifiants_refuses", "Mot de passe à saisir pour cette adresse et ce compte.")
         val etat = try {
             smb.connecter(reglages, mot, rouvrir = call.getBoolean("rouvrir", false) == true).also {
                 // Un mot de passe saisi n'est gardé qu'une fois la connexion réussie.
-                if (saisi != null) coffre.enregistrer(saisi)
+                if (saisi != null) coffre.enregistrer(saisi, destinataire)
             }
         } finally {
             mot.fill('\u0000')
@@ -91,7 +92,7 @@ class SmbPlugin : Plugin() {
 
     private fun surDisque(call: PluginCall, operation: (DiskShare, String) -> JSObject?) = executer(call) {
         val chemin = cheminValide(call.getString("chemin") ?: "", racinePermise = true)
-        smb.avecDisque({ coffre.lire() }) { disque -> operation(disque, chemin) }
+        smb.avecDisque({ destinataire -> coffre.lire(destinataire) }) { disque -> operation(disque, chemin) }
     }
 
     private fun executer(call: PluginCall, travail: () -> JSObject?) {

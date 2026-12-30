@@ -29,3 +29,23 @@ describe('page d’un site', () => {
     expect(estUneIco(new Uint8Array([0x89, 0x50]))).toBe(false);
   });
 });
+
+describe('page hostile', () => {
+  it.each(['<meta ', '<link ', '<title>', '<meta a', '<title>|'])('rend la main vite sur %s répété', (motif) => {
+    const html = motif.repeat(Math.ceil(512_000 / motif.length));
+    const debut = Date.now();
+    titreDeLaPage(html);
+    titreDeLaPage(`${html}>`);
+    adressesDeFavicon(html, 'https://exemple.fr/');
+    adressesDeFavicon(`${html}>`, 'https://exemple.fr/');
+    expect(Date.now() - debut).toBeLessThan(1_500);
+  });
+
+  it('garde telle quelle une entité hors plage', () => {
+    expect(titreDeLaPage('<title>a&#x110000;b &#99999999; &#xD800;</title>')).toBe('a&#x110000;b &#99999999; &#xD800;');
+  });
+
+  it('trouve le titre loin dans la page', () => {
+    expect(titreDeLaPage(`${'<p>x</p>'.repeat(40_000)}<meta property="og:title" content="Loin">`)).toBe('Loin');
+  });
+});

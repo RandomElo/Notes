@@ -4,7 +4,7 @@ Desktop uniquement. Tout un espace Notion arrive dans le dossier des notes en un
 
 ## L'export
 
-Dans Notion : Paramètres, Général, « Exporter tout le contenu de l'espace », format HTML, avec le contenu des sous-pages et un dossier par sous-page. Le HTML garde ce que le format Markdown de Notion perd : l'icône de chaque page (emoji ou image), l'icône et la couleur des callouts. Notion envoie un lien par courriel ; un gros espace arrive en plusieurs `.zip`, parfois rangés dans un `.zip`. On les choisit tous ensemble.
+Dans Notion : Paramètres, Général, « Exporter tout le contenu de l'espace », format HTML, avec le contenu des sous-pages et un dossier par sous-page. Le HTML garde ce que le format Markdown de Notion perd : l'icône de chaque page (emoji ou image), l'icône et la couleur des callouts. Notion envoie un lien par courriel ; un gros espace arrive en plusieurs `.zip`, parfois rangés dans un `.zip`. On les choisit tous ensemble. Une archive qui se décompresserait en plus de 8 Go ou de 200 000 fichiers est refusée.
 
 Les archives sont ouvertes dans un dossier temporaire, au fil de l'eau (jamais une archive entière en mémoire), celles qu'elles contiennent aussi, sur trois niveaux au plus. Un nom qui sortirait du dossier (`../`, chemin absolu) est ignoré. Le dossier temporaire est effacé après l'import, à l'abandon et à la fermeture de Notes.
 

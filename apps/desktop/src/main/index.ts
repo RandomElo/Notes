@@ -14,6 +14,7 @@ import { creerHandlersExport } from './ipc/export';
 import { creerHandlersImages } from './ipc/images';
 import { creerHandlersBase } from './ipc/database';
 import { creerHandlersLiens } from './ipc/links';
+import { protegerSession } from './links/blocked-hosts';
 import { apercuDuSite } from './links/site-preview';
 import { cleMotDePasse, creerHandlersNas } from './ipc/nas';
 import { enregistrerCanaux } from './ipc/register';
@@ -29,7 +30,8 @@ import { capturerLaConsole, consoleDepuis } from './report/main-console';
 import { creerServiceDeRapport } from './report/report-service';
 import { chiffreSafeStorage } from './secrets/safe-storage-cipher';
 import { SecretStore } from './secrets/secret-store';
-import { durcirContenu, durcirSession } from './security/window-security';
+import { DesignatedFiles } from './security/designated-files';
+import { durcirContenu, durcirSession, memeOrigine } from './security/window-security';
 import { SettingsStore } from './settings/settings-store';
 import { AiService, ancienneCleLitellm } from './ai/ai-service';
 import { carteRetenue, detecterCartes, sourcesDuPoste } from './ai/hardware';
@@ -41,6 +43,7 @@ import { WhisperService } from './whisper/whisper-service';
 import type { GpuInfo } from './ai/hardware';
 import { CompanionProcess, lanceurDeBinaire } from './smb/companion-process';
 import { CompanionRemoteFs } from './smb/companion-remote-fs';
+import { NasIdentity } from './smb/nas-identity';
 import { identiteDuPoste } from './sync/device';
 import { IndexFile } from './sync/index-file';
 import { SyncScheduler } from './sync/scheduler';
@@ -311,13 +314,18 @@ interface DependancesDeLaSync {
   donnees: string;
 }
 
+/** Le NAS déjà reconnu à chaque adresse, partagé par la sync et le test de connexion. */
+function identiteDuNas(): NasIdentity {
+  return new NasIdentity(join(app.getPath('userData'), 'nas-identity.json'));
+}
+
 function creerSync({ reglages, enSerie, secrets, vault, lancerCompagnon, donnees }: DependancesDeLaSync): SyncScheduler {
   return new SyncScheduler({
     reglages,
     enSerie,
     lireMotDePasse: () => secrets.lire(cleMotDePasse),
     localFs: () => vault.fsOuNull(),
-    creerConnexion: (identifiants) => new CompanionRemoteFs(new CompanionProcess(lancerCompagnon), identifiants),
+    creerConnexion: (identifiants) => new CompanionRemoteFs(new CompanionProcess(lancerCompagnon), identifiants, identiteDuNas()),
     index: new IndexFile(join(donnees, 'cache', 'sync-index.json')),
     appareil: identiteDuPoste(reglages),
     surEtat: (etat) => fenetre?.webContents.send(evenements.etatSyncModifie, etat),
@@ -377,6 +385,11 @@ function demarrer(): void {
 
     void app.whenReady().then(async () => {
       durcirSession(session.defaultSession, urlDeveloppement !== undefined);
+      // Sessions à part pour le réseau extérieur, sans la boucle locale ni le lien-local.
+      const sessionDApercus = session.fromPartition('apercus-sites');
+      const sessionDImages = session.fromPartition('telechargements-images');
+      protegerSession(sessionDApercus);
+      protegerSession(sessionDImages);
 
       const donnees = app.getPath('userData');
       const reglages = new SettingsStore(join(donnees, 'settings.json'));
@@ -464,7 +477,9 @@ function demarrer(): void {
         octetsAleatoires: (taille) => randomBytes(taille),
       });
       const ffmpeg = join(dossierRessources(), 'ffmpeg', 'ffmpeg');
+      const autorises = new DesignatedFiles();
       const notion = creerHandlersNotion({
+        autorises,
         vault,
         enSerie: handlersVault.enSerie,
         dossierTemporaire: () => app.getPath('temp'),
@@ -473,17 +488,19 @@ function demarrer(): void {
       });
       app.on('will-quit', () => void notion.arreter());
       enregistrerCanaux({
+        autorises,
         journal,
         rapport: serviceDeRapport(),
         notion,
         fenetre: handlersFenetre,
         vault: handlersVault,
-        depot: creerHandlersDepotMarkdown({ vault, enSerie: handlersVault.enSerie }),
+        depot: creerHandlersDepotMarkdown({ autorises, vault, enSerie: handlersVault.enSerie }),
         theme: creerHandlersTheme({ vault, ouvrirFichier: (chemin) => shell.openPath(chemin) }),
         nas: creerHandlersNas({
           reglages,
           secrets,
-          creerConnexion: (identifiants) => new CompanionRemoteFs(new CompanionProcess(lancerCompagnon), identifiants),
+          creerConnexion: (identifiants) => new CompanionRemoteFs(new CompanionProcess(lancerCompagnon), identifiants, identiteDuNas()),
+          oublierIdentite: () => identiteDuNas().oublier(),
           surChangement: () => void sync.reconfigurer(),
         }),
         sync: creerHandlersSync({
@@ -500,7 +517,7 @@ function demarrer(): void {
         liens: creerHandlersLiens({
           vault,
           enSerie: handlersVault.enSerie,
-          apercu: (adresse) => apercuDuSite(adresse, (url, options) => session.fromPartition('apercus-sites').fetch(url, options)),
+          apercu: (adresse) => apercuDuSite(adresse, (url, options) => sessionDApercus.fetch(url, options)),
         }),
         images: creerHandlersImages({
           vault,
@@ -509,7 +526,7 @@ function demarrer(): void {
           detourage,
           ouvrirFichier: (chemin) => shell.openPath(chemin),
           // Une session à part, sans cookies ni cache partagés avec la fenêtre.
-          telecharger: (adresse) => telechargerImage(adresse, (url, options) => session.fromPartition('telechargements-images').fetch(url, options)),
+          telecharger: (adresse) => telechargerImage(adresse, (url, options) => sessionDImages.fetch(url, options)),
         }),
         exports: creerHandlersExport({
           choisirDestination: choisirDestinationDExport,
@@ -546,7 +563,7 @@ function demarrer(): void {
         },
         expediteurAutorise: (evenement) =>
           evenement.senderFrame !== null &&
-          evenement.senderFrame.url.startsWith(urlApplication) &&
+          memeOrigine(evenement.senderFrame.url, urlApplication) &&
           fenetre !== null &&
           evenement.senderFrame === fenetre.webContents.mainFrame,
       });

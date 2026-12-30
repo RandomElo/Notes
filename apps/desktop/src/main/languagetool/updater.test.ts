@@ -90,6 +90,7 @@ describe('mise à jour automatique', () => {
       dossier,
       serveur,
       surEtat: () => undefined,
+      empreintes: { '6.7': empreinte(zipLanguageTool()) },
       telecharger: sources({
         'https://languagetool.org/download/LanguageTool-6.7.zip': zipLanguageTool(),
         'https://languagetool.org/download/': 'LanguageTool-6.6.zip LanguageTool-6.7.zip',
@@ -123,6 +124,7 @@ describe('mise à jour automatique', () => {
       dossier,
       serveur,
       surEtat: () => undefined,
+      empreintes: { '6.7': empreinte(zipLanguageTool()) },
       telecharger: sources({
         'https://languagetool.org/download/LanguageTool-6.7.zip': zipLanguageTool(),
         'https://languagetool.org/download/': 'LanguageTool-6.7.zip',
@@ -144,6 +146,7 @@ describe('mise à jour automatique', () => {
       dossier,
       serveur,
       surEtat: () => undefined,
+      empreintes: { '6.7': empreinte(zipLanguageTool()) },
       telecharger: sources({
         'https://languagetool.org/download/LanguageTool-6.7.zip': zipLanguageTool(),
         'https://languagetool.org/download/': 'LanguageTool-6.7.zip',
@@ -193,5 +196,42 @@ describe('mise à jour automatique', () => {
     });
     await aJour.verifier(true);
     expect(aJour.etat().message).toBe('À jour.');
+  });
+
+  it.each([
+    ['sans empreinte connue', {}, /À jour\. LanguageTool 6\.7 est publié/],
+    ['à l’empreinte différente', { '6.7': '0'.repeat(64) }, /empreinte différente/],
+  ])('n’ouvre ni ne lance une version %s', async (_nom, empreintes, message) => {
+    const { journal, serveur } = fauxServeur();
+    const demandees: string[] = [];
+    const essais = { nombre: 0 };
+    const sert = sources({
+      'https://languagetool.org/download/LanguageTool-6.7.zip': zipLanguageTool(),
+      'https://languagetool.org/download/': 'LanguageTool-6.7.zip',
+      'https://api.adoptium.net/v3/info/available_releases': JSON.stringify({ most_recent_lts: 17 }),
+      'https://api.adoptium.net/v3/assets/latest/17/': JSON.stringify(javaPubliee(new Uint8Array([1]), 'jdk-17.0.20.1+1')),
+    });
+    const maj = new LanguageToolUpdater({
+      dossier,
+      serveur,
+      surEtat: () => undefined,
+      empreintes,
+      telecharger: (adresse) => {
+        demandees.push(adresse);
+        return sert(adresse);
+      },
+      essayer: () => {
+        essais.nombre++;
+        return Promise.resolve(null);
+      },
+    });
+    await maj.verifier();
+    expect(maj.etat().message).toMatch(message);
+    expect(essais.nombre).toBe(0);
+    expect(journal).toEqual([]);
+    expect(await readFile(join(dossier, 'languagetool', 'ancien'), 'utf8')).toBe('languagetool');
+    if (Object.keys(empreintes).length === 0) {
+      expect(demandees.some((adresse) => adresse.endsWith('.zip'))).toBe(false);
+    }
   });
 });

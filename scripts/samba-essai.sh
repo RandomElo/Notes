@@ -13,7 +13,7 @@ set -euo pipefail
 racine="$(cd "$(dirname "$0")/.." && pwd)"
 travail="$racine/.cache/samba-essai"
 nom=notes-samba-essai
-image=alpine:3.22
+image=alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
 if [[ $EUID -ne 0 || -z "${SUDO_UID:-}" ]]; then
   echo "À lancer avec sudo depuis ton compte : sudo bash scripts/samba-essai.sh demarrer" >&2
@@ -35,7 +35,7 @@ case "${1:-}" in
     [[ "${2:-}" == "sans-chiffrement" ]] && chiffrement="off"
     docker run -d --name "$nom" -p 127.0.0.1:445:445 \
       -v "$travail/partage:/partage" -v "$travail:/etat" -v "$racine/scripts/samba-essai/dans-le-conteneur.sh:/demarrer.sh:ro" \
-      -e UID_HOTE="$SUDO_UID" -e GID_HOTE="$SUDO_GID" -e MOT_DE_PASSE="$mot_de_passe" -e CHIFFREMENT="$chiffrement" \
+      -e UID_HOTE="$SUDO_UID" -e GID_HOTE="$SUDO_GID" -e CHIFFREMENT="$chiffrement" \
       "$image" sh /demarrer.sh >/dev/null
     echo "Samba d'essai démarré (chiffrement côté serveur : $chiffrement). Accès dans .cache/samba-essai/acces.txt"
     ;;

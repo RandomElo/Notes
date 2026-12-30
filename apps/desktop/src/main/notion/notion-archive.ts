@@ -14,6 +14,11 @@ import { Unzip, UnzipInflate } from 'fflate';
 /** Au plus ce niveau d'archives dans des archives. */
 const profondeurMax = 3;
 
+/** Au-delà, l'archive est refusée : un .zip de quelques Ko peut se décompresser jusqu'à remplir le disque. */
+export const limitesDExtraction = { fichiers: 200_000, octets: 8 * 1024 ** 3 };
+
+type Compteur = typeof limitesDExtraction;
+
 /** Chemin sûr d'une entrée sous « dossier », ou null si elle en sortirait. */
 export function cheminDEntree(dossier: string, nom: string): string | null {
   const propre = nom.replace(/\\/g, '/');
@@ -39,7 +44,7 @@ async function verifierArchive(archive: string): Promise<void> {
   }
 }
 
-async function extraireUne(archive: string, dossier: string): Promise<void> {
+async function extraireUne(archive: string, dossier: string, reste: Compteur): Promise<void> {
   await verifierArchive(archive);
   return new Promise((resoudre, rejeter) => {
     let enCours = 0;
@@ -64,7 +69,12 @@ async function extraireUne(archive: string, dossier: string): Promise<void> {
     };
     const unzip = new Unzip((fichier) => {
       const cible = cheminDEntree(dossier, fichier.name);
-      if (cible === null || fichier.name.endsWith('/')) {
+      if (echec !== null || cible === null || fichier.name.endsWith('/')) {
+        return;
+      }
+      reste.fichiers -= 1;
+      if (reste.fichiers < 0) {
+        noterEchec(new Error('Archive trop volumineuse : trop de fichiers.'));
         return;
       }
       // Dossier et fichier créés tout de suite : les données arrivent dès « start ».
@@ -82,6 +92,12 @@ async function extraireUne(archive: string, dossier: string): Promise<void> {
           sortie.destroy();
           return;
         }
+        reste.octets -= morceau.length;
+        if (reste.octets < 0) {
+          noterEchec(new Error('Archive trop volumineuse une fois décompressée.'));
+          sortie.destroy();
+          return;
+        }
         sortie.write(morceau);
         if (dernier) {
           sortie.end();
@@ -94,6 +110,9 @@ async function extraireUne(archive: string, dossier: string): Promise<void> {
     lecture.on('data', (morceau) => {
       try {
         unzip.push(morceau as Uint8Array);
+        if (echec !== null) {
+          lecture.destroy();
+        }
       } catch (erreur) {
         lecture.destroy();
         noterEchec(erreur);
@@ -119,10 +138,12 @@ async function archivesDans(dossier: string): Promise<string[]> {
 }
 
 /** Extrait les archives dans « dossier », puis celles qu'elles contenaient. */
-export async function extraireArchives(archives: readonly string[], dossier: string): Promise<void> {
+export async function extraireArchives(archives: readonly string[], dossier: string, limites: Compteur = limitesDExtraction): Promise<void> {
+  // Ce qui reste permis, toutes archives confondues.
+  const reste = { ...limites };
   await mkdir(dossier, { recursive: true });
   for (const archive of archives) {
-    await extraireUne(archive, dossier);
+    await extraireUne(archive, dossier, reste);
   }
   for (let profondeur = 0; profondeur < profondeurMax; profondeur++) {
     const internes = await archivesDans(dossier);
@@ -130,7 +151,7 @@ export async function extraireArchives(archives: readonly string[], dossier: str
       return;
     }
     for (const interne of internes) {
-      await extraireUne(interne, dirname(interne));
+      await extraireUne(interne, dirname(interne), reste);
       await rm(interne, { force: true });
     }
   }

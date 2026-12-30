@@ -76,6 +76,14 @@ export async function enregistrerIndex(magasin: IndexStore, index: SyncIndex): P
   await magasin.ecrire(JSON.stringify(index));
 }
 
+/** Écrit l'index s'il diffère du texte relevé au départ, en ne le sérialisant qu'une fois. */
+export async function enregistrerIndexSiChange(magasin: IndexStore, index: SyncIndex, auDepart: string): Promise<void> {
+  const texte = JSON.stringify(index);
+  if (texte !== auDepart) {
+    await magasin.ecrire(texte);
+  }
+}
+
 function estTampon(valeur: unknown): valeur is FileStamp {
   if (typeof valeur !== 'object' || valeur === null) {
     return false;

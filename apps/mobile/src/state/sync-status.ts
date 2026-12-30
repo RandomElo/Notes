@@ -11,13 +11,14 @@ export type EtatNas =
   | { genre: 'erreur'; message: string };
 
 /** Codes qui ne se règlent pas en réessayant : on ne fait pas verrouiller le compte par le NAS (docs/spec/sync.md). */
-export const codesBloquants: ReadonlySet<RemoteFsErrorCode> = new Set(['identifiants_refuses', 'partage_introuvable', 'chiffrement_absent', 'acces_refuse']);
+export const codesBloquants: ReadonlySet<RemoteFsErrorCode> = new Set(['identifiants_refuses', 'partage_introuvable', 'chiffrement_absent', 'acces_refuse', 'identite_inconnue']);
 
 const messagesDeRefus: Partial<Record<RemoteFsErrorCode, string>> = {
   identifiants_refuses: 'Identifiants refusés par le NAS',
   partage_introuvable: 'Partage introuvable sur le NAS',
   chiffrement_absent: 'Le NAS refuse le chiffrement SMB 3.1.1',
   acces_refuse: 'Accès refusé au dossier des notes',
+  identite_inconnue: 'Ce n’est pas le NAS habituel : identifiants non envoyés',
 };
 
 export function messageDeRefus(code: RemoteFsErrorCode): string {

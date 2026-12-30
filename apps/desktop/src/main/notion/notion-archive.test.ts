@@ -33,4 +33,13 @@ describe('extraireArchives', () => {
     await writeFile(join(base, 'faux.zip'), 'pas une archive');
     await expect(extraireArchives([join(base, 'faux.zip')], join(base, 'extrait'))).rejects.toThrow();
   });
+
+  it.each([
+    ['trop d’octets', { fichiers: 10, octets: 1_000 }],
+    ['trop de fichiers', { fichiers: 2, octets: 10_000_000 }],
+  ])('refuse une archive qui se décompresse en %s', async (_nom, limites) => {
+    const base = await mkdtemp(join(tmpdir(), 'notion-'));
+    await writeFile(join(base, 'gros.zip'), zipSync(Object.fromEntries(['a', 'b', 'c'].map((nom) => [`${nom}.html`, new Uint8Array(600)]))));
+    await expect(extraireArchives([join(base, 'gros.zip')], join(base, 'extrait'), limites)).rejects.toThrow('trop volumineuse');
+  });
 });

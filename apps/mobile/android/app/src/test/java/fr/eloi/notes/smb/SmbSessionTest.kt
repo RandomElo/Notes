@@ -5,6 +5,7 @@ import com.hierynomus.mssmb2.SMB2Dialect
 import com.hierynomus.mssmb2.SMB2MessageCommandCode
 import com.hierynomus.mssmb2.SMBApiException
 import com.hierynomus.protocol.transport.TransportException
+import fr.eloi.notes.secrets.SecretStore
 import java.io.IOException
 import java.net.SocketTimeoutException
 import org.junit.Assert.assertEquals
@@ -107,5 +108,38 @@ class SmbSessionTest {
         }
         assertSame(refus, rendue)
         assertTrue(abandonne)
+    }
+
+    @Test
+    fun `l'identite du NAS est attendue a chaque adresse, Tailscale comprise`() {
+        val connues = object : IdentitesConnues {
+            val notees = mutableMapOf<String, String>()
+            override fun lire(hote: String) = notees[hote]
+            override fun noter(hote: String, identite: String) { notees[hote] = identite }
+        }
+        val hotes = listOf("192.0.2.10", "nas.exemple")
+        assertEquals(null, identiteAttendue(connues, hotes, "192.0.2.10"))
+        connues.noter("192.0.2.10", "A")
+        assertEquals("A", identiteAttendue(connues, hotes, "192.0.2.10"))
+        assertEquals("A", identiteAttendue(connues, hotes, "nas.exemple"))
+        assertEquals("A", identiteAttendue(connues, listOf("192.0.2.10"), "192.0.2.10"))
+    }
+
+    @Test
+    fun `le mot de passe ne part que vers les adresses et le compte saisis`() {
+        val saisi = SecretStore.destinataire(listOf("192.0.2.10", "nas.exemple"), "utilisateur")
+        assertTrue(SecretStore.destinataireAccepte(saisi, SecretStore.destinataire(listOf("192.0.2.10"), "Utilisateur")))
+        assertFalse(SecretStore.destinataireAccepte(saisi, SecretStore.destinataire(listOf("192.0.2.11"), "utilisateur")))
+        assertFalse(SecretStore.destinataireAccepte(saisi, SecretStore.destinataire(listOf("192.0.2.10"), "autre")))
+        assertTrue(SecretStore.destinataireAccepte(null, saisi))
+    }
+
+    @Test
+    fun `un chemin qui sort du partage est refuse`() {
+        assertEquals("a\\b", SmbSession.smb("a/b"))
+        assertEquals("", SmbSession.smb(""))
+        for (chemin in listOf("..", "a/../b", "a//b", "/a", "a\\b")) {
+            assertThrows(ErreurSmb::class.java) { SmbSession.smb(chemin) }
+        }
     }
 }

@@ -12,6 +12,7 @@ const messages: Partial<Record<RemoteFsErrorCode, string>> = {
   partage_introuvable: 'Ce partage n’existe pas sur le NAS.',
   chiffrement_absent: 'Le NAS n’a pas accepté SMB 3.1.1 avec signature et chiffrement : connexion refusée.',
   acces_refuse: 'Accès refusé à ce partage.',
+  identite_inconnue: 'Ce n’est pas le NAS habituel : rien n’a été envoyé. Si tu as changé de NAS, oublie le mot de passe dans les réglages puis ressaisis-le.',
 };
 
 /** Adresse du NAS, partage, identifiants (docs/spec/android.md). Le mot de passe part au plugin natif, qui le chiffre et ne le rend jamais. */

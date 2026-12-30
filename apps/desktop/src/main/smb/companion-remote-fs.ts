@@ -1,6 +1,7 @@
-import { RemoteFsError } from '@notes/core';
+import { RemoteFsError, tailleMaxDeFichier } from '@notes/core';
 import type { RemoteEntry, RemoteFs } from '@notes/core';
 import type { CompanionProcess } from './companion-process';
+import type { NasIdentity } from './nas-identity';
 import type { CompanionCredentials, CompanionEntry, CompanionRequest, CompanionSessionInfo } from './protocol';
 
 /**
@@ -15,6 +16,8 @@ export class CompanionRemoteFs implements RemoteFs {
   constructor(
     private readonly processus: CompanionProcess,
     identifiants: CompanionCredentials,
+    /** Le NAS déjà vu à chaque adresse. Sans lui (tests), rien n'est comparé. */
+    private readonly identites?: Pick<NasIdentity, 'lire' | 'noter'>,
   ) {
     this.identifiants = identifiants;
     processus.surArret(() => {
@@ -28,7 +31,12 @@ export class CompanionRemoteFs implements RemoteFs {
       throw new RemoteFsError('non_connecte', 'Aucune connexion au NAS.');
     }
     this.sessionOuverte = false;
-    await this.processus.envoyer({ op: 'connecter', ...this.identifiants });
+    const identifiants = this.identifiants;
+    const connue = (await this.identites?.lire(identifiants.hote)) ?? null;
+    const resultat = (await this.processus.envoyer({ op: 'connecter', ...identifiants, ...(connue === null ? {} : { identite: connue }) })) as { identite?: unknown } | null;
+    if (connue === null && typeof resultat?.identite === 'string' && resultat.identite !== '') {
+      await this.identites?.noter(identifiants.hote, resultat.identite);
+    }
     this.sessionOuverte = true;
   }
 
@@ -63,6 +71,10 @@ export class CompanionRemoteFs implements RemoteFs {
   }
 
   async ecrire(chemin: string, contenu: Uint8Array): Promise<void> {
+    // Refusé avant l'envoi : le compagnon ne pourrait ni le recevoir ni le relire.
+    if (contenu.length > tailleMaxDeFichier) {
+      throw new RemoteFsError('requete_invalide', `Fichier trop gros pour le NAS : ${chemin}`);
+    }
     await this.envoyer({ op: 'ecrire', chemin, contenu: Buffer.from(contenu).toString('base64') });
   }
 

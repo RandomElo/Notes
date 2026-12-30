@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"strings"
 
@@ -59,6 +60,22 @@ func (s *Session) Lister(chemin string) ([]protocol.Entry, error) {
 	return entrees, err
 }
 
+// tailleMaxLecture borne un fichier lu : il passe entier en mémoire et en base64.
+// Même valeur que tailleMaxDeFichier (packages/core/src/fs/remote-fs.ts).
+const tailleMaxLecture = 48 << 20
+
+// lireAuPlus lit tout, ou refuse sans garder plus que la limite.
+func lireAuPlus(source io.Reader, maximum int64) ([]byte, error) {
+	contenu, err := io.ReadAll(io.LimitReader(source, maximum+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(contenu)) > maximum {
+		return nil, invalide("fichier trop volumineux")
+	}
+	return contenu, nil
+}
+
 // Lire renvoie le contenu complet d'un fichier.
 func (s *Session) Lire(chemin string) ([]byte, error) {
 	cheminSmb, err := versCheminSmb(chemin, false)
@@ -67,8 +84,12 @@ func (s *Session) Lire(chemin string) ([]byte, error) {
 	}
 	var contenu []byte
 	err = s.executer(true, func(partage *smb2.Share) error {
-		lu, err := partage.ReadFile(cheminSmb)
-		contenu = lu
+		fichier, err := partage.Open(cheminSmb)
+		if err != nil {
+			return err
+		}
+		defer fichier.Close()
+		contenu, err = lireAuPlus(fichier, tailleMaxLecture)
 		return err
 	})
 	return contenu, err

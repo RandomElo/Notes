@@ -4,7 +4,7 @@
  * apps/smb-companion/internal/protocol/messages.go, à modifier ensemble.
  */
 export type CompanionRequest =
-  | { op: 'connecter'; hote: string; partage: string; utilisateur: string; motDePasse: string }
+  | { op: 'connecter'; hote: string; partage: string; utilisateur: string; motDePasse: string; identite?: string }
   | { op: 'deconnecter' | 'ping' | 'infosSession' }
   | { op: 'infos' | 'lister' | 'lire' | 'creerDossier' | 'supprimer'; chemin: string }
   | { op: 'ecrire'; chemin: string; contenu: string }

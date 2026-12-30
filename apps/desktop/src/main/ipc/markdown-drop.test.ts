@@ -2,6 +2,7 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { DesignatedFiles } from '../security/designated-files';
 import { SettingsStore } from '../settings/settings-store';
 import { VaultService } from '../vault/vault-service';
 import { creerHandlersDepotMarkdown } from './markdown-drop';
@@ -17,10 +18,12 @@ async function monter() {
   const vaultHandlers = creerHandlersVault({ vault, choisirDossier: async () => racine });
   await vaultHandlers.choisirDossier();
   await vaultHandlers.creerPage({ parent: '', titre: 'Accueil' });
-  const handlers = creerHandlersDepotMarkdown({ vault, enSerie: vaultHandlers.enSerie });
+  const autorises = new DesignatedFiles();
+  const handlers = creerHandlersDepotMarkdown({ vault, enSerie: vaultHandlers.enSerie, autorises });
   const depot = join(base, 'depot.md');
   await writeFile(depot, '---\nautre: outil\n---\n# Titre déposé\r\n\r\nTexte\r\n');
-  return { handlers, racine, depot, base };
+  autorises.designer([depot, join(base, 'absent.md'), 'relatif.md']);
+  return { handlers, racine, depot, base, autorises };
 }
 
 const refusee = { ok: false, erreur: { code: 'requete_invalide' } };
@@ -54,5 +57,13 @@ describe('handlers dépôt Markdown', () => {
     const { handlers, base } = await monter();
     expect(await handlers.creerPages({ fichiers: ['relatif.md'], parent: '' })).toMatchObject({ ok: false, erreur: { code: 'chemin_invalide' } });
     expect(await handlers.creerPages({ fichiers: [join(base, 'absent.md')], parent: '' })).toMatchObject({ ok: false, erreur: { code: 'introuvable' } });
+  });
+
+  it('ne lit pas un fichier que l’utilisateur n’a pas désigné', async () => {
+    const { handlers, base } = await monter();
+    const autre = join(base, 'autre.md');
+    await writeFile(autre, 'privé\n');
+    expect(await handlers.creerPages({ fichiers: [autre], parent: '' })).toMatchObject(refusee);
+    expect(await handlers.texteAAjouter({ fichiers: [autre], page: 'Accueil' })).toMatchObject(refusee);
   });
 });

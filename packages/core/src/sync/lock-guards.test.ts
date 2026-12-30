@@ -18,9 +18,9 @@ describe('verrou : bornes', () => {
     expect(analyserVerrou(versOctets(texte))).toBeNull();
   });
 
-  // BUG (audit m2 / NO-D5, V12) : un heartbeat loin dans le futur (horloge en avance) ne périme jamais.
-  // À activer avec le correctif.
-  it.skip('BUG : un heartbeat très en avance sur notre horloge est périmé', () => {
+  it('un heartbeat très en avance sur notre horloge est périmé', () => {
     expect(etatDuVerrou({ ...verrou, heartbeat: verrou.heartbeat + 3_600_000 }, 'a', verrou.heartbeat).etat).toBe('perime');
+    // Une petite avance d'horloge ne vole pas le verrou d'un appareil qui écrit.
+    expect(etatDuVerrou({ ...verrou, heartbeat: verrou.heartbeat + 60_000 }, 'a', verrou.heartbeat).etat).toBe('autre');
   });
 });

@@ -40,7 +40,7 @@ export function durcirSession(session: Session, developpement: boolean): void {
  */
 export function durcirContenu(contenu: WebContents, urlApplication: string): void {
   contenu.on('will-navigate', (evenement, url) => {
-    if (!url.startsWith(urlApplication)) {
+    if (!memeOrigine(url, urlApplication)) {
       evenement.preventDefault();
       ouvrirDansLeNavigateur(url);
     }
@@ -50,6 +50,20 @@ export function durcirContenu(contenu: WebContents, urlApplication: string): voi
     return { action: 'deny' };
   });
   contenu.on('will-attach-webview', (evenement) => evenement.preventDefault());
+}
+
+/**
+ * Vrai si `url` est la page de l'application : même origine en développement, même fichier une fois construite.
+ * Un préfixe de texte laisserait passer « http://localhost:5173.exemple/ ».
+ */
+export function memeOrigine(url: string, application: string): boolean {
+  try {
+    const a = new URL(url);
+    const b = new URL(application);
+    return a.protocol === 'file:' || b.protocol === 'file:' ? a.protocol === b.protocol && a.host === b.host && a.pathname === b.pathname : a.origin === b.origin;
+  } catch {
+    return false;
+  }
 }
 
 export function estLienExterneSur(url: string): boolean {

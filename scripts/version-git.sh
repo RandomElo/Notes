@@ -5,5 +5,7 @@
 set -euo pipefail
 racine="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 base="$(node -p "require('$racine/package.json').version.split('.').slice(0,2).join('.')")"
-echo "export NOTES_VERSION=$base.$(git -C "$racine" rev-list --count HEAD)"
-echo "export NOTES_VERSION_CODE=$(( ($(date -u +%s) - 1767225600) / 60 ))"
+# La sortie est évaluée par l'appelant : la version doit n'être que des chiffres.
+[[ "$base" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "version invalide dans package.json" >&2; exit 1; }
+printf 'export NOTES_VERSION=%q\n' "$base.$(git -C "$racine" rev-list --count HEAD)"
+printf 'export NOTES_VERSION_CODE=%q\n' "$(( ($(date -u +%s) - 1767225600) / 60 ))"

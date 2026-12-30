@@ -74,7 +74,9 @@ export async function environnementDeDemo(): Promise<Environnement> {
     reseauPresent: async () => true,
     surOccasionDeSync: () => () => undefined,
     async ouvrirLien(adresse) {
-      window.open(adresse, '_blank', 'noopener');
+      if (/^(https?|mailto):/i.test(adresse)) {
+        window.open(adresse, '_blank', 'noopener');
+      }
     },
     surRetour(rappel) {
       retours.add(rappel);

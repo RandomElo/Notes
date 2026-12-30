@@ -23,22 +23,27 @@ class SecretStore(context: Context) {
 
     fun present(): Boolean = preferences.contains(CLE)
 
-    fun enregistrer(motDePasse: CharArray) {
+    /** Le mot de passe est lié à `destinataire` (adresses et compte) : il ne part nulle part ailleurs. */
+    fun enregistrer(motDePasse: CharArray, destinataire: String) {
         val octets = versOctets(motDePasse)
         try {
             val chiffreur = Cipher.getInstance(TRANSFORMATION)
             chiffreur.init(Cipher.ENCRYPT_MODE, cle())
             val chiffre = chiffreur.doFinal(octets)
             val tout = chiffreur.iv + chiffre
-            preferences.edit().putString(CLE, Base64.encodeToString(tout, Base64.NO_WRAP)).commit()
+            preferences.edit().putString(CLE, Base64.encodeToString(tout, Base64.NO_WRAP)).putString(CLE_DESTINATAIRE, destinataire).commit()
         } finally {
             octets.fill(0)
         }
     }
 
     /** Le mot de passe en clair, à effacer par l'appelant (`fill('\u0000')`) dès qu'il a servi. Null s'il n'y en a pas ou s'il est illisible. */
-    fun lire(): CharArray? {
+    fun lire(destinataire: String): CharArray? {
         val texte = preferences.getString(CLE, null) ?: return null
+        val enregistre = preferences.getString(CLE_DESTINATAIRE, null)
+        if (!destinataireAccepte(enregistre, destinataire)) return null
+        // Mot de passe gardé par une version précédente : lié à sa première destination.
+        if (enregistre == null) preferences.edit().putString(CLE_DESTINATAIRE, destinataire).apply()
         return try {
             val tout = Base64.decode(texte, Base64.NO_WRAP)
             val dechiffreur = Cipher.getInstance(TRANSFORMATION)
@@ -56,7 +61,7 @@ class SecretStore(context: Context) {
     }
 
     fun effacer() {
-        preferences.edit().remove(CLE).commit()
+        preferences.edit().remove(CLE).remove(CLE_DESTINATAIRE).commit()
         runCatching { KeyStore.getInstance(COFFRE).apply { load(null) }.deleteEntry(ALIAS) }
     }
 
@@ -90,7 +95,21 @@ class SecretStore(context: Context) {
         return caracteres
     }
 
-    private companion object {
+    companion object {
+        private const val CLE_DESTINATAIRE = "destinataire"
+
+        /** « compte », puis les adresses, une par ligne, sans distinction de casse. */
+        fun destinataire(hotes: List<String>, utilisateur: String): String =
+            (listOf(utilisateur) + hotes.map { it.trim() }).joinToString("\n") { it.lowercase() }
+
+        /** Même compte, et aucune adresse qui n'était pas là à la saisie (en retirer une est permis). */
+        internal fun destinataireAccepte(enregistre: String?, demande: String): Boolean {
+            if (enregistre == null) return true
+            val connu = enregistre.split("\n")
+            val voulu = demande.split("\n")
+            return connu.first() == voulu.first() && connu.drop(1).containsAll(voulu.drop(1))
+        }
+
         const val COFFRE = "AndroidKeyStore"
         const val ALIAS = "notes-mot-de-passe-nas"
         const val FICHIER = "notes-secrets"

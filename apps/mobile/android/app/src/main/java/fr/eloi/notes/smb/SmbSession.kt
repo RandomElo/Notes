@@ -16,6 +16,7 @@ import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.DiskShare
+import fr.eloi.notes.secrets.SecretStore
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -36,13 +37,20 @@ data class EtatSession(val dialecte: String, val signee: Boolean, val chiffree: 
 
 /**
  * Identité (GUID de serveur SMB, annoncée avant toute authentification) du
- * NAS vu à une adresse locale. Hors de chez soi, la même adresse privée peut
+ * NAS vu à une adresse. Hors de chez soi, la même adresse privée peut
  * désigner une autre machine : on ne lui envoie pas les identifiants.
  */
 interface IdentitesConnues {
     fun lire(hote: String): String?
     fun noter(hote: String, identite: String)
 }
+
+/**
+ * Le NAS qu'on doit trouver à cette adresse : celui déjà vu là, sinon celui de l'adresse principale (c'est la
+ * même machine, atteinte par Tailscale). null tant qu'aucune connexion n'a réussi.
+ */
+internal fun identiteAttendue(identites: IdentitesConnues, hotes: List<String>, hote: String): String? =
+    identites.lire(hote) ?: identites.lire(hotes.first())
 
 /** L'adresse répond, mais ce n'est pas le NAS déjà vu là : on passe à l'adresse suivante. */
 private class AutreMachine : Exception()
@@ -77,24 +85,30 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
         fermer()
         reglages = nouveaux
         var injoignable: ErreurSmb? = null
+        var autreMachine = false
         for ((rang, hote) in nouveaux.hotes.withIndex()) {
             val suivante = rang < nouveaux.hotes.size - 1
             try {
                 // Une adresse locale répond en quelques millisecondes : au-delà, on n'est pas chez soi.
                 sonder(hote, if (suivante) 1500 else 4000)
-                return ouvrir(nouveaux, hote, rang > 0, suivante, motDePasse)
+                return ouvrir(nouveaux, hote, rang > 0, motDePasse)
             } catch (erreur: AutreMachine) {
+                autreMachine = true
                 continue
             } catch (erreur: ErreurSmb) {
                 if (erreur.code != "injoignable") throw erreur
                 injoignable = erreur
             }
         }
+        // Toutes les adresses jointes sont celles d'une autre machine : le dire, plutôt que « ne répond pas ».
+        if (autreMachine && injoignable == null) {
+            throw ErreurSmb("identite_inconnue", "Ce n'est pas le NAS habituel : identifiants non envoyés.")
+        }
         throw if (nouveaux.hotes.size > 1) ErreurSmb("injoignable", "Le NAS ne répond ni sur le réseau local ni par Tailscale.")
         else injoignable ?: ErreurSmb("injoignable", "Le NAS ne répond pas.")
     }
 
-    private fun ouvrir(nouveaux: ReglagesSmb, hote: String, parTailscale: Boolean, verifierIdentite: Boolean, motDePasse: CharArray): EtatSession {
+    private fun ouvrir(nouveaux: ReglagesSmb, hote: String, parTailscale: Boolean, motDePasse: CharArray): EtatSession {
         val nouveauClient = SMBClient(configuration())
         try {
             val nouvelleConnexion = nouveauClient.connect(hote)
@@ -103,11 +117,10 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
                 throw ErreurSmb("chiffrement_absent", "Le NAS n'a pas négocié SMB 3.1.1.")
             }
             val identite = nouvelleConnexion.connectionContext.serverGuid?.toString()
-            if (verifierIdentite) {
-                val connue = identites?.lire(hote)
-                if (connue != null && connue != identite) {
-                    throw AutreMachine()
-                }
+            // Avant toute authentification, à chaque adresse, Tailscale comprise.
+            val connue = identites?.let { identiteAttendue(it, nouveaux.hotes, hote) }
+            if (connue != null && connue != identite) {
+                throw AutreMachine()
             }
             val nouvelleSession = nouvelleConnexion.authenticate(AuthenticationContext(nouveaux.utilisateur, motDePasse, ""))
             val contexte = nouvelleSession.sessionContext
@@ -123,8 +136,7 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
             }
             val partage = nouvelleSession.connectShare(nouveaux.partage) as? DiskShare
                 ?: throw ErreurSmb("partage_introuvable", "Ce partage n'est pas un dossier.")
-            // Notée même sans adresse Tailscale : elle servira le jour où il y en aura une.
-            if (!parTailscale && identite != null) {
+            if (identite != null) {
                 identites?.noter(hote, identite)
             }
             client = nouveauClient
@@ -153,7 +165,7 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
      * est tombée (changement de réseau), elle est rouverte avec le mot de
      * passe enregistré, une seule fois.
      */
-    fun <T> avecDisque(motDePasse: () -> CharArray?, operation: (DiskShare) -> T): T {
+    fun <T> avecDisque(motDePasse: (destinataire: String) -> CharArray?, operation: (DiskShare) -> T): T {
         val actuel = disque
         if (actuel != null && actuel.isConnected) {
             try {
@@ -167,7 +179,7 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
             }
         }
         val connus = reglages ?: throw ErreurSmb("non_connecte", "Aucune connexion au NAS.")
-        val mot = motDePasse() ?: throw ErreurSmb("identifiants_refuses", "Aucun mot de passe enregistré.")
+        val mot = motDePasse(SecretStore.destinataire(connus.hotes, connus.utilisateur)) ?: throw ErreurSmb("identifiants_refuses", "Aucun mot de passe enregistré.")
         try {
             connecter(connus, mot)
         } finally {
@@ -302,7 +314,13 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
             if (disque.folderExists(smb(chemin))) disque.rmdir(smb(chemin), false) else disque.rm(smb(chemin))
         }
 
-        private fun smb(chemin: String): String = chemin.replace('/', '\\')
+        /** Chemin SMB d'un chemin relatif, revalidé ici : tout ne passe pas par le plugin (envoi des mémos). */
+        internal fun smb(chemin: String): String {
+            if (chemin.isNotEmpty() && chemin.split('/').any { it.isEmpty() || it == "." || it == ".." || '\\' in it }) {
+                throw ErreurSmb("requete_invalide", "Chemin refusé.")
+            }
+            return chemin.replace('/', '\\')
+        }
 
         /** Une erreur de smbj ou du réseau devient un code connu, sans rien de sensible dans le message. */
         fun traduire(erreur: Throwable): ErreurSmb {

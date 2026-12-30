@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { tailleMaxDeFichier } from '../fs/remote-fs';
 import { MemoryIndexStore, MemoryLocalFs } from '../testing/memory-fs';
 import { MemoryRemoteFs } from '../testing/memory-remote-fs';
-import { synchroniser } from './engine';
+import { intervalleDesRelevesComplets, memoireVide, synchroniser } from './engine';
+import { releverDistant } from './scan';
+import type { Releve } from './scan';
 import type { SyncContext } from './engine';
 
 function appareil(fichiers: Record<string, string>, nas = new MemoryRemoteFs()) {
@@ -76,5 +79,95 @@ describe('moteur : garanties à conserver au découpage', () => {
     expect(rapport.erreurs.map((e) => e.chemin)).toContain('X');
     expect(a.fs.contenu()['X']).toBe('fichier\n');
     expect(nas.contenu()['X/page.md']).toBe('dossier\n');
+  });
+});
+
+const octets = (taille: number): string => 'a'.repeat(taille);
+
+describe('moteur : un fichier trop gros n’est jamais une suppression', () => {
+  it('le laisse de côté sans l’envoyer ni le recevoir, et le dit', async () => {
+    const nas = MemoryRemoteFs.depuis({ 'N/assets/film.bin': octets(tailleMaxDeFichier + 1) });
+    const a = appareil({ 'L/assets/son.bin': octets(tailleMaxDeFichier + 1), 'L/page.md': 'ok\n' }, nas);
+    const rapport = await a.cycle();
+    expect(rapport.pousses).toEqual(['L/page.md']);
+    expect(rapport.tires).toEqual([]);
+    expect(rapport.erreurs.map((e) => e.chemin)).toEqual(['L/assets/son.bin', 'N/assets/film.bin']);
+    expect(nas.contenu()['L/assets/son.bin']).toBeUndefined();
+  });
+
+  it('ne supprime ni ne compte un fichier connu devenu trop gros', async () => {
+    const fichiers = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`P${i}/page.md`, `${i}\n`]));
+    const a = appareil(fichiers);
+    await a.cycle();
+    for (let i = 0; i < 12; i++) {
+      a.nas.poser(`P${i}/page.md`, octets(tailleMaxDeFichier + 1));
+      await a.fs.supprimer(`P${i}/page.md`);
+    }
+    const rapport = await a.cycle();
+    expect(rapport.supprimesDistant).toEqual([]);
+    expect(rapport.erreurs.some((e) => e.message.startsWith('Suppressions suspendues'))).toBe(false);
+    expect(Object.keys(a.nas.contenu())).toHaveLength(12);
+  });
+});
+
+describe('moteur : relevé incrémental', () => {
+  const fichiers = { 'A/page.md': 'a\n', 'B/page.md': 'b\n', 'B/C/page.md': 'c\n', 'A/assets/x.txt': 'x' };
+
+  async function avecMemoire() {
+    const a = appareil(fichiers);
+    a.contexte.memoire = memoireVide();
+    await a.cycle();
+    await a.cycle();
+    return a;
+  }
+
+  const memeQueLeComplet = async (nas: MemoryRemoteFs, precedent: Releve): Promise<void> => {
+    expect([...(await releverDistant(nas, precedent))]).toEqual([...(await releverDistant(nas))]);
+  };
+
+  it.each([
+    ['suppression', (nas: MemoryRemoteFs) => nas.retirer('A/assets/x.txt')],
+    ['ajout', (nas: MemoryRemoteFs) => nas.poser('A/assets/y.txt', 'y')],
+    ['dossier renommé', (nas: MemoryRemoteFs) => nas.renommer('B/C', 'B/D')],
+    ['dossier renommé à la racine', (nas: MemoryRemoteFs) => nas.renommer('A', 'Z')],
+    ['date inchangée', () => undefined],
+  ])('rend le même relevé que le complet : %s', async (_nom, changer) => {
+    const nas = MemoryRemoteFs.depuis(fichiers);
+    const precedent = await releverDistant(nas);
+    await changer(nas);
+    await memeQueLeComplet(nas, precedent);
+  });
+
+  it('ne reliste pas un dossier sans sous-dossier dont la date n’a pas changé', async () => {
+    const nas = MemoryRemoteFs.depuis(fichiers);
+    const precedent = await releverDistant(nas);
+    const listes: string[] = [];
+    nas.avantOperation = (operation, chemin) => void (operation === 'lister' && listes.push(chemin));
+    await releverDistant(nas, precedent);
+    expect(listes.sort()).toEqual(['', 'A', 'B']);
+  });
+
+  it('ne lit pas comme une suppression un fichier absent du relevé gardé', async () => {
+    const a = await avecMemoire();
+    a.contexte.memoire!.releve!.delete('A/assets/x.txt');
+    const rapport = await a.cycle();
+    expect(rapport.supprimesLocal).toEqual([]);
+    expect(a.fs.contenu()['A/assets/x.txt']).toBe('x');
+  });
+
+  it('applique une vraie suppression du NAS', async () => {
+    const a = await avecMemoire();
+    a.nas.retirer('A/assets/x.txt');
+    expect((await a.cycle()).supprimesLocal).toContain('A/assets/x.txt');
+  });
+
+  it('voit un fichier réécrit sur place au relevé complet suivant, sans jamais l’écraser entre-temps', async () => {
+    const a = await avecMemoire();
+    let instant = a.contexte.maintenant();
+    a.contexte.maintenant = () => instant;
+    a.nas.reecrireSurPlace('A/assets/x.txt', 'autre outil');
+    expect((await a.cycle()).tires).toEqual([]);
+    instant += intervalleDesRelevesComplets;
+    expect((await a.cycle()).tires).toEqual(['A/assets/x.txt']);
   });
 });

@@ -5,6 +5,7 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import fr.eloi.notes.smb.IdentitesDuNas
 
 /** Ce que la WebView peut savoir du mot de passe : s'il est enregistré. Elle peut l'effacer, jamais le lire. */
 @CapacitorPlugin(name = "Secrets")
@@ -19,6 +20,7 @@ class SecretsPlugin : Plugin() {
     @PluginMethod
     fun effacer(call: PluginCall) {
         coffre.effacer()
+        IdentitesDuNas(context).oublier()
         call.resolve()
     }
 }

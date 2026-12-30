@@ -33,5 +33,13 @@ linux:
   category: Office
   # Nom fixe : l'installation (npm run installer) remplace toujours le même fichier. La version se lit dans la barre de titre.
   artifactName: Notes.${ext}
+# L'exécutable livré ne sert qu'à Notes : ni Node seul, ni débogueur, ni options de Node venues de
+# l'environnement, et le code n'est lu que dans son archive.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 npmRebuild: false
 publish: null

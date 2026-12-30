@@ -32,6 +32,7 @@ const (
 	ErrNonConnecte         = "non_connecte"
 	ErrRequeteInvalide     = "requete_invalide"
 	ErrInterne             = "interne"
+	ErrIdentiteInconnue    = "identite_inconnue"
 )
 
 // Request est une requête du main. Les champs inutiles à l'opération restent vides.
@@ -45,6 +46,9 @@ type Request struct {
 	Partage     string `json:"partage,omitempty"`
 	Utilisateur string `json:"utilisateur,omitempty"`
 	MotDePasse  string `json:"motDePasse,omitempty"`
+
+	// connecter : identité (GUID en hexadécimal) du NAS déjà vu à cette adresse, vide la première fois
+	Identite string `json:"identite,omitempty"`
 
 	// opérations sur les fichiers : chemins relatifs à la racine du partage, séparés par "/"
 	Chemin  string `json:"chemin,omitempty"`
@@ -74,6 +78,7 @@ type Credentials struct {
 	Partage     string
 	Utilisateur string
 	MotDePasse  string
+	Identite    string
 }
 
 // Entry décrit un fichier ou un dossier distant.
@@ -91,6 +96,11 @@ type SessionInfo struct {
 	Chiffrement       bool   `json:"chiffrement"`
 	ReponsesChiffrees int64  `json:"reponsesChiffrees"`
 	ReponsesTotal     int64  `json:"reponsesTotal"`
+}
+
+// ConnectResult est le résultat de l'opération connecter.
+type ConnectResult struct {
+	Identite string `json:"identite"` // GUID du serveur, en hexadécimal
 }
 
 // ReadResult est le résultat de l'opération lire.

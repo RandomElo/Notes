@@ -4,8 +4,10 @@ package smbfs
 
 import (
 	"context"
+	"encoding/hex"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	smb2 "github.com/cloudsoda/go-smb2"
@@ -25,8 +27,11 @@ const (
 // rouvre si elle tombe.
 type Session struct {
 	identifiants protocol.Credentials
-	session      *smb2.Session
-	partage      *smb2.Share
+	// mu protège la connexion : les listages sont menés de front.
+	mu         sync.Mutex
+	session    *smb2.Session
+	partage    *smb2.Share
+	generation int
 }
 
 // Ouvrir se connecte, s'authentifie et ouvre le partage.
@@ -61,10 +66,15 @@ func (s *Session) connecter(ctx context.Context) error {
 	ctx, annuler := context.WithTimeout(ctx, delaiConnexion)
 	defer annuler()
 
+	var identite string
 	numeroteur := &smb2.Dialer{
 		Negotiator: smb2.Negotiator{
 			RequireMessageSigning: true,
 			SpecifiedDialect:      dialecteSmb311,
+			VerifyServerGUID: func(guid []byte) error {
+				identite = hex.EncodeToString(guid)
+				return verifierIdentite(s.identifiants.Identite, identite)
+			},
 		},
 		Initiator: &smb2.NTLMInitiator{
 			User:     s.identifiants.Utilisateur,
@@ -81,11 +91,35 @@ func (s *Session) connecter(ctx context.Context) error {
 		return err
 	}
 	s.session, s.partage = session, partage
+	s.generation++
+	// La reconnexion exigera la même machine que la première connexion.
+	s.identifiants.Identite = identite
 	return nil
+}
+
+// verifierIdentite refuse une autre machine que le NAS déjà vu à cette adresse, avant tout envoi d'identifiants.
+func verifierIdentite(attendue, annoncee string) error {
+	if attendue != "" && attendue != annoncee {
+		return &protocol.ErrorBody{Code: protocol.ErrIdentiteInconnue, Message: "ce n'est pas le NAS habituel à cette adresse : identifiants non envoyés"}
+	}
+	return nil
+}
+
+// Identite renvoie le GUID annoncé par le NAS.
+func (s *Session) Identite() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.identifiants.Identite
 }
 
 // Fermer termine la session. Sans effet si elle est déjà fermée.
 func (s *Session) Fermer() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fermer()
+}
+
+func (s *Session) fermer() {
 	if s.partage != nil {
 		_ = s.partage.Umount()
 		s.partage = nil
@@ -117,27 +151,53 @@ func (s *Session) InfosSession() protocol.SessionInfo {
 // la rouvre et, quand l'opération peut être rejouée sans risque, la relance
 // une fois.
 func (s *Session) executer(rejouable bool, operation func(*smb2.Share) error) error {
-	if s.partage == nil {
-		if err := s.connecter(context.Background()); err != nil {
-			return err
-		}
+	partage, generation, err := s.partageOuvert()
+	if err != nil {
+		return err
 	}
-	ctx, annuler := context.WithTimeout(context.Background(), delaiOperation)
-	defer annuler()
-
-	err := operation(s.partage.WithContext(ctx))
+	err = surPartage(partage, operation)
 	if err == nil || !estCoupure(err) {
 		return err
 	}
 
-	s.Fermer()
-	if errReconnexion := s.connecter(context.Background()); errReconnexion != nil {
+	if errReconnexion := s.rouvrir(generation); errReconnexion != nil {
 		return errReconnexion
 	}
 	if !rejouable {
 		return err
 	}
-	ctx2, annuler2 := context.WithTimeout(context.Background(), delaiOperation)
-	defer annuler2()
-	return operation(s.partage.WithContext(ctx2))
+	partage, _, errOuverture := s.partageOuvert()
+	if errOuverture != nil {
+		return errOuverture
+	}
+	return surPartage(partage, operation)
+}
+
+func surPartage(partage *smb2.Share, operation func(*smb2.Share) error) error {
+	ctx, annuler := context.WithTimeout(context.Background(), delaiOperation)
+	defer annuler()
+	return operation(partage.WithContext(ctx))
+}
+
+// partageOuvert rend le partage et le numéro de la connexion qui le porte.
+func (s *Session) partageOuvert() (*smb2.Share, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.partage == nil {
+		if err := s.connecter(context.Background()); err != nil {
+			return nil, 0, err
+		}
+	}
+	return s.partage, s.generation, nil
+}
+
+// rouvrir remplace la connexion tombée, sauf si une autre opération l'a déjà fait.
+func (s *Session) rouvrir(generation int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.generation != generation {
+		return nil
+	}
+	s.fermer()
+	return s.connecter(context.Background())
 }

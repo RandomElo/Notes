@@ -15,10 +15,12 @@ case "${1:-}" in
     if ! "$sdk/emulator/emulator" -list-avds | grep -qx "$avd"; then
       echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n "$avd" -k "$image" -d pixel_6 >/dev/null
     fi
-    nohup "$sdk/emulator/emulator" -avd "$avd" -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"${TMPDIR:-/tmp}/notes-emulateur.log" 2>&1 &
+    # Dossier à toi seul : un fichier au nom prévisible dans /tmp pourrait être un lien vers un de tes fichiers.
+    journal="${XDG_RUNTIME_DIR:-$(mktemp -d)}/notes-emulateur.log"
+    nohup "$sdk/emulator/emulator" -avd "$avd" -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"$journal" 2>&1 &
     "$adb" wait-for-device
     until [[ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do sleep 2; done
-    echo "Émulateur prêt."
+    echo "Émulateur prêt. Journal : $journal"
     ;;
   arreter)
     "$adb" emu kill >/dev/null 2>&1 || true

@@ -1,5 +1,6 @@
-import { LockManager, RemoteFsError, etatApresCycle, etatApresEchec, etatDesactive, etatEnCours, etatLocalDePage, pagesNonPoussees, purgerCorbeille, sousDossierDistant, stockageDistant, synchroniser, transfererCorbeille } from '@notes/core';
-import type { IndexStore, LocalFs, LockOwner, NasSettings, RemoteFs, SyncStatus, TakeResult } from '@notes/core';
+import { createHash } from 'node:crypto';
+import { LockManager, RemoteFsError, etatApresCycle, etatApresEchec, etatDesactive, etatEnCours, etatLocalDePage, memoireVide, pagesNonPoussees, purgerCorbeille, sousDossierDistant, stockageDistant, synchroniser, transfererCorbeille } from '@notes/core';
+import type { IndexStore, LocalFs, LockOwner, MemoireDuReleve, NasSettings, RemoteFs, SyncStatus, TakeResult } from '@notes/core';
 import type { LockView } from '../../shared/ipc-contract';
 import type { SettingsStore } from '../settings/settings-store';
 import type { CompanionCredentials } from '../smb/protocol';
@@ -49,7 +50,12 @@ interface Session {
   connexion: SyncConnection;
   distant: RemoteFs;
   verrous: LockManager;
+  /** Relevé du NAS gardé d'un cycle à l'autre : une connexion neuve repart d'un relevé complet. */
+  memoire: MemoireDuReleve;
 }
+
+/** Empreinte de l'index par node:crypto, bien plus rapide que la version en TypeScript gardée pour le téléphone. */
+const empreinte = (octets: Uint8Array): string => createHash('sha256').update(octets).digest('hex');
 
 /**
  * Déclenche la sync du desktop : au démarrage, toutes les 5 s (moins souvent
@@ -96,6 +102,14 @@ export class SyncScheduler {
         void this.synchroniser();
       }
     }, this.dependances.intervalleMs ?? intervalleParDefautMs);
+  }
+
+  /** Cycle demandé à la main (bouton « Synchroniser ») : le NAS est relevé en entier. */
+  synchroniserEnEntier(): Promise<void> {
+    if (this.session !== null) {
+      this.session.memoire.releve = null;
+    }
+    return this.demanderCycle();
   }
 
   /** Lance un cycle, ou rend celui qui tourne déjà. */
@@ -281,6 +295,8 @@ export class SyncScheduler {
         cle: session.cle,
         maintenant: this.maintenant,
         appareil: (await this.dependances.appareil()).appareil,
+        memoire: session.memoire,
+        empreinte,
         ...(this.dependances.enSerie === undefined ? {} : { exclusion: this.dependances.enSerie }),
       });
       this.prochainCyclePeriodique = debut + Math.min(rapport.durees.releveDistant * facteurDEspacement, espacementMaximalMs);
@@ -367,7 +383,7 @@ export class SyncScheduler {
         throw erreur;
       }
     }
-    this.session = { cle, connexion, distant, verrous: new LockManager(distant, await this.dependances.appareil(), this.maintenant) };
+    this.session = { cle, connexion, distant, verrous: new LockManager(distant, await this.dependances.appareil(), this.maintenant), memoire: memoireVide() };
     return this.session;
   }
 

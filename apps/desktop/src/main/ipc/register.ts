@@ -1,7 +1,8 @@
 import { app, ipcMain, shell } from 'electron';
 import { join } from 'node:path';
-import type { IpcMainInvokeEvent } from 'electron';
+import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import { canaux } from '../../shared/ipc-contract';
+import type { DesignatedFiles } from '../security/designated-files';
 import type { AiService } from '../ai/ai-service';
 import type { creerHandlersExport } from './export';
 import type { creerHandlersImages } from './images';
@@ -36,6 +37,8 @@ export interface IpcDependencies {
   correction: ReturnType<typeof creerHandlersCorrection>;
   ia: AiService;
   memos: ReturnType<typeof creerHandlersMemos>;
+  /** Fichiers désignés par un glisser-déposer. */
+  autorises: DesignatedFiles;
   journal: ErrorLog;
   rapport: ReturnType<typeof creerServiceDeRapport>;
   notion: ReturnType<typeof creerHandlersNotion>;
@@ -48,11 +51,11 @@ export interface IpcDependencies {
     barreDeRecherche: () => Promise<boolean>;
   };
   /** Vrai si l'appel vient bien de la page de l'application. */
-  expediteurAutorise: (evenement: IpcMainInvokeEvent) => boolean;
+  expediteurAutorise: (evenement: IpcMainInvokeEvent | IpcMainEvent) => boolean;
 }
 
 /** Branche chaque canal du contrat sur son handler, derrière le contrôle de l'expéditeur. */
-export function enregistrerCanaux({ nas, vault, depot, fenetre, theme, sync, images, liens, base, exports, corbeille, correction, ia, memos, journal, rapport, notion, lancement, expediteurAutorise }: IpcDependencies): void {
+export function enregistrerCanaux({ nas, vault, depot, fenetre, theme, sync, images, liens, base, exports, corbeille, correction, ia, memos, autorises, journal, rapport, notion, lancement, expediteurAutorise }: IpcDependencies): void {
   const brancher = (canal: string, handler: (...arguments_: unknown[]) => unknown): void => {
     ipcMain.handle(canal, (evenement, ...arguments_) => {
       if (!expediteurAutorise(evenement)) {
@@ -61,6 +64,21 @@ export function enregistrerCanaux({ nas, vault, depot, fenetre, theme, sync, ima
       return handler(...arguments_);
     });
   };
+
+  /** Message sans réponse, envoyé par le preload seul. */
+  const ecouter = (canal: string, ecouteur: (argument: unknown) => void): void => {
+    ipcMain.on(canal, (evenement, argument) => {
+      if (expediteurAutorise(evenement)) {
+        ecouteur(argument);
+      }
+    });
+  };
+
+  ecouter(canaux.designerFichier, (chemin) => {
+    if (typeof chemin === 'string' && chemin !== '') {
+      autorises.designer([chemin]);
+    }
+  });
 
   brancher(canaux.version, () => app.getVersion());
 

@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { VaultError, aUneExtensionDImage, ajouterImage, creerPage, enregistrerCorps, tailleMaxDImage, verifierTitre } from '@notes/core';
 import type { PageLocation, VaultContext } from '@notes/core';
@@ -34,11 +34,12 @@ async function lireLeFichier(fichier: string): Promise<string> {
 
 /** Copie les images locales du texte dans la page, et rend le texte qui pointe vers leurs copies. Une image illisible garde son adresse. */
 async function copierLesImages(contexte: VaultContext, fichier: string, page: string, texte: string): Promise<string> {
-  const dossier = dirname(fichier);
+  const dossier = await realpath(dirname(fichier));
   const nouvelles = new Map<string, string>();
   for (const adresse of imagesLocales(texte)) {
     try {
-      const source = resolve(dossier, decodeURIComponent(adresse));
+      // Le chemin réel : un lien symbolique ne fait pas sortir du dossier du fichier déposé.
+      const source = await realpath(resolve(dossier, decodeURIComponent(adresse)));
       const chemin = relative(dossier, source);
       if (chemin.startsWith('..') || isAbsolute(chemin) || !aUneExtensionDImage(source)) {
         continue;

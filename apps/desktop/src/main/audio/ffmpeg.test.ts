@@ -1,4 +1,8 @@
 import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { ChildProcess } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
@@ -54,6 +58,46 @@ describe('durée d’un fichier audio', () => {
   it('demande la description à ffmpeg sans rien décoder', async () => {
     const { lancer, appels } = fauxFfmpeg(Buffer.alloc(0), 1, '  Duration: 00:00:11.00, start: 0\nAt least one output file must be specified\n');
     expect(await dureeAudio('/opt/ffmpeg', '/vault/.notes/memos/memo.m4a', lancer)).toBe(11_000);
-    expect(appels[0]!.args).toEqual(['-hide_banner', '-nostdin', '-i', 'file:/vault/.notes/memos/memo.m4a']);
+    expect(appels[0]!.args.slice(-2)).toEqual(['-i', 'file:/vault/.notes/memos/memo.m4a']);
+    expect(appels[0]!.args).toContain('-format_whitelist');
+  });
+});
+
+// Avec le ffmpeg livré, s'il a été compilé (npm run build:ffmpeg).
+const ffmpegLivre = join(import.meta.dirname, '../../../resources/ffmpeg/ffmpeg');
+
+describe.skipIf(!existsSync(ffmpegLivre))('ffmpeg livré', () => {
+  /** Une seconde de silence en WAV 8 kHz mono. */
+  const wav = (): Buffer => {
+    const entete = Buffer.alloc(44);
+    entete.write('RIFF', 0);
+    entete.writeUInt32LE(36 + 16_000, 4);
+    entete.write('WAVEfmt ', 8);
+    entete.writeUInt32LE(16, 16);
+    entete.writeUInt16LE(1, 20);
+    entete.writeUInt16LE(1, 22);
+    entete.writeUInt32LE(8_000, 24);
+    entete.writeUInt32LE(16_000, 28);
+    entete.writeUInt16LE(2, 32);
+    entete.writeUInt16LE(16, 34);
+    entete.write('data', 36);
+    entete.writeUInt32LE(16_000, 40);
+    return Buffer.concat([entete, Buffer.alloc(16_000)]);
+  };
+
+  it('lit un audio, même sous une autre extension', async () => {
+    const dossier = await mkdtemp(join(tmpdir(), 'notes-ffmpeg-'));
+    await writeFile(join(dossier, 'memo.m4a'), wav());
+    expect((await convertirEnWav(ffmpegLivre, join(dossier, 'memo.m4a'))).length).toBeGreaterThan(44);
+    expect(await dureeAudio(ffmpegLivre, join(dossier, 'memo.m4a'))).toBe(1_000);
+  });
+
+  it('n’ouvre pas une liste de lecture déguisée en mémo', async () => {
+    const dossier = await mkdtemp(join(tmpdir(), 'notes-ffmpeg-'));
+    await writeFile(join(dossier, 'autre.wav'), wav());
+    await writeFile(join(dossier, 'liste.m4a'), `ffconcat version 1.0\nfile ${join(dossier, 'autre.wav')}\n`);
+    await writeFile(join(dossier, 'hls.m4a'), `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:${join(dossier, 'autre.wav')}\n#EXT-X-ENDLIST\n`);
+    await expect(convertirEnWav(ffmpegLivre, join(dossier, 'liste.m4a'))).rejects.toThrow();
+    await expect(convertirEnWav(ffmpegLivre, join(dossier, 'hls.m4a'))).rejects.toThrow();
   });
 });

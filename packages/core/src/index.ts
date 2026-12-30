@@ -1,7 +1,7 @@
 export { dossierParent, estDansDossier, joindreChemins, nomDeBase, verifierCheminRelatif } from './fs/paths';
 export { LocalFsError } from './fs/local-fs';
 export type { LocalEntry, LocalFs, LocalFsErrorCode } from './fs/local-fs';
-export { RemoteFsError, versCodeErreur } from './fs/remote-fs';
+export { RemoteFsError, tailleMaxDeFichier, versCodeErreur } from './fs/remote-fs';
 export type { RemoteEntry, RemoteFs, RemoteFsErrorCode } from './fs/remote-fs';
 
 export { estCheminAbsolu, estHoteValide, estIdentifiantDAppareil, lireReglages, reglagesParDefaut, validerReglagesNas } from './config/settings';
@@ -50,8 +50,8 @@ export { sousDossierDistant } from './fs/remote-subdir';
 export { RemoteAsLocalFs } from './fs/remote-as-local';
 export { versOctets, versTexte } from './fs/utf8';
 export { estSauvegardeDeConflit } from './sync/conflict';
-export { etatLocalDePage, pagesNonPoussees, synchroniser } from './sync/engine';
-export type { CycleReport, SyncContext } from './sync/engine';
+export { etatLocalDePage, intervalleDesRelevesComplets, memoireVide, pagesNonPoussees, synchroniser } from './sync/engine';
+export type { MemoireDuReleve, CycleReport, SyncContext } from './sync/engine';
 export type { IndexStore } from './sync/index-store';
 export { PullCache, estCopieDOffice, fichierDuTheme } from './sync/pull-only';
 export { creerPageSurLeNas, modifierPageSurLeNas } from './sync/direct-write';

@@ -3,6 +3,8 @@
  * problème. Rien n'est écrit sur le disque, et la console garde son comportement.
  */
 
+import { masquer } from '../errors/mask';
+
 interface Ligne {
   moment: number;
   niveau: string;
@@ -17,7 +19,7 @@ export function capturerLaConsole(): void {
   for (const niveau of ['log', 'info', 'warn', 'error'] as const) {
     const origine = console[niveau].bind(console);
     console[niveau] = (...morceaux: unknown[]): void => {
-      lignes.push({ moment: Date.now(), niveau, texte: morceaux.map((morceau) => (morceau instanceof Error ? `${morceau.message}` : String(morceau))).join(' ').slice(0, 500) });
+      lignes.push({ moment: Date.now(), niveau, texte: masquer(morceaux.map((morceau) => (morceau instanceof Error ? `${morceau.message}` : String(morceau))).join(' ')).slice(0, 500) });
       if (lignes.length > maximum) {
         lignes.shift();
       }

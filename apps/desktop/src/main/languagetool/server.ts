@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { SpellcheckState } from '../../shared/ipc-contract';
 import { verifierTexte } from './client';
+import { portTenuParUnAutreCompte } from './port-owner';
 import { contenuDuDemarrage, nomDesReglages, nomDuPid, nomDuScript, portDeLanguageTool, reglagesDuServeur, scriptDeLancement } from './launcher';
 
 /** Délai laissé au serveur pour répondre après son lancement (le premier démarrage charge les dictionnaires). */
@@ -134,6 +135,10 @@ export class LanguageToolServer {
       await chmod(script, 0o755);
       await mkdir(dirname(demarrageDeSession), { recursive: true });
       await writeFile(demarrageDeSession, contenuDuDemarrage(dossier), { mode: 0o644 });
+      // Un autre compte du poste sur le port : ce serveur-là ne reçoit pas le texte des notes.
+      if (await portTenuParUnAutreCompte(this.port)) {
+        throw new Error(`Le port ${this.port} est tenu par un programme d'un autre compte : correction désactivée.`);
+      }
       if (!(await estLanguageTool(this.adresseDuServeur))) {
         this.lancerScript(script);
         await this.attendreLaReponse();

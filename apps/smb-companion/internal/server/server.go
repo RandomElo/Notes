@@ -1,5 +1,5 @@
 // Package server lit les requêtes du main ligne par ligne, les exécute dans
-// l'ordre et écrit une réponse par requête. Il ne journalise rien : une
+// l'ordre (les lectures de métadonnées se chevauchent) et écrit une réponse par requête. Il ne journalise rien : une
 // requête peut porter le mot de passe.
 package server
 
@@ -10,6 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
+	"strconv"
+	"sync"
 
 	"notes/smb-companion/internal/protocol"
 )
@@ -17,8 +20,12 @@ import (
 // tailleMaxLigne borne une requête (contenu d'un fichier en base64 compris).
 const tailleMaxLigne = 96 << 20
 
+// lecturesSimultanees borne les listages menés de front (voir releverDistant dans packages/core).
+const lecturesSimultanees = 6
+
 // Backend est ce que le serveur attend d'une session SMB ouverte.
 type Backend interface {
+	Identite() string
 	Ping() error
 	InfosSession() protocol.SessionInfo
 	Infos(chemin string) (*protocol.Entry, error)
@@ -56,15 +63,61 @@ func (s *Server) Servir(entree io.Reader, sortie io.Writer) error {
 	lecteur := bufio.NewReaderSize(entree, 64<<10)
 	encodeur := json.NewEncoder(sortie)
 
+	var (
+		ecriture    sync.Mutex
+		errEcriture error
+		enCours     sync.WaitGroup
+		places      = make(chan struct{}, lecturesSimultanees)
+	)
+	repondre := func(reponse protocol.Response) {
+		ecriture.Lock()
+		defer ecriture.Unlock()
+		if err := encodeur.Encode(reponse); err != nil && errEcriture == nil {
+			errEcriture = err
+		}
+	}
+	echecDEcriture := func() error {
+		ecriture.Lock()
+		defer ecriture.Unlock()
+		return errEcriture
+	}
+	// La session n'est fermée qu'une fois les listages en vol terminés.
+	defer enCours.Wait()
+
 	for {
 		ligne, err := lireLigne(lecteur)
+		var tropLongue *ligneTropLongue
+		if errors.As(err, &tropLongue) {
+			// La requête est jetée, la session reste ouverte.
+			repondre(echec(tropLongue.id, &protocol.ErrorBody{Code: protocol.ErrRequeteInvalide, Message: "requête trop longue"}))
+			continue
+		}
 		if len(ligne) > 0 {
-			if errEcriture := encodeur.Encode(s.traiterLigne(ligne)); errEcriture != nil {
-				return errEcriture
+			requete, illisible := analyser(ligne)
+			switch {
+			case illisible != nil:
+				repondre(echec(0, illisible))
+			case s.session != nil && (requete.Op == protocol.OpLister || requete.Op == protocol.OpInfos):
+				// Les lectures de métadonnées se chevauchent : le relevé n'attend pas chaque aller-retour.
+				places <- struct{}{}
+				enCours.Add(1)
+				go func() {
+					defer enCours.Done()
+					defer func() { <-places }()
+					repondre(s.traiter(requete))
+				}()
+			default:
+				// Toute autre opération attend les lectures en vol, et passe seule, dans l'ordre reçu.
+				enCours.Wait()
+				repondre(s.traiter(requete))
 			}
 		}
+		if errSortie := echecDEcriture(); errSortie != nil {
+			return errSortie
+		}
 		if errors.Is(err, io.EOF) {
-			return nil
+			enCours.Wait()
+			return echecDEcriture()
 		}
 		if err != nil {
 			return err
@@ -72,26 +125,48 @@ func (s *Server) Servir(entree io.Reader, sortie io.Writer) error {
 	}
 }
 
+// ligneTropLongue porte l'identifiant de la requête refusée, lu à son début.
+type ligneTropLongue struct{ id int64 }
+
+func (*ligneTropLongue) Error() string { return "requête trop longue" }
+
+var debutDeRequete = regexp.MustCompile(`^\{"id":(\d{1,18}),`)
+
+// lireLigne rend la ligne suivante. Trop longue, elle est lue jusqu'au bout sans être gardée.
 func lireLigne(lecteur *bufio.Reader) ([]byte, error) {
 	var ligne []byte
+	var refus *ligneTropLongue
 	for {
 		morceau, err := lecteur.ReadSlice('\n')
-		ligne = append(ligne, morceau...)
-		if len(ligne) > tailleMaxLigne {
-			return nil, errors.New("requête trop longue")
+		if refus == nil {
+			ligne = append(ligne, morceau...)
+			if len(ligne) > tailleMaxLigne {
+				refus = &ligneTropLongue{}
+				if trouve := debutDeRequete.FindSubmatch(ligne[:min(len(ligne), 64)]); trouve != nil {
+					refus.id, _ = strconv.ParseInt(string(trouve[1]), 10, 64)
+				}
+				ligne = nil
+			}
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
+		}
+		if refus != nil && (err == nil || errors.Is(err, io.EOF)) {
+			return nil, refus
 		}
 		return ligne, err
 	}
 }
 
-func (s *Server) traiterLigne(ligne []byte) protocol.Response {
+func analyser(ligne []byte) (protocol.Request, *protocol.ErrorBody) {
 	var requete protocol.Request
 	if err := json.Unmarshal(ligne, &requete); err != nil {
-		return echec(0, &protocol.ErrorBody{Code: protocol.ErrRequeteInvalide, Message: "JSON illisible"})
+		return requete, &protocol.ErrorBody{Code: protocol.ErrRequeteInvalide, Message: "JSON illisible"}
 	}
+	return requete, nil
+}
+
+func (s *Server) traiter(requete protocol.Request) protocol.Response {
 	resultat, err := s.executer(requete)
 	if err != nil {
 		return echec(requete.ID, s.traduire(err))
@@ -102,7 +177,10 @@ func (s *Server) traiterLigne(ligne []byte) protocol.Response {
 func (s *Server) executer(requete protocol.Request) (any, error) {
 	switch requete.Op {
 	case protocol.OpConnecter:
-		return nil, s.ouvrir(requete)
+		if err := s.ouvrir(requete); err != nil {
+			return nil, err
+		}
+		return protocol.ConnectResult{Identite: s.session.Identite()}, nil
 	case protocol.OpDeconnecter:
 		s.fermer()
 		return nil, nil
@@ -152,6 +230,7 @@ func (s *Server) ouvrir(requete protocol.Request) error {
 		Partage:     requete.Partage,
 		Utilisateur: requete.Utilisateur,
 		MotDePasse:  requete.MotDePasse,
+		Identite:    requete.Identite,
 	})
 	if err != nil {
 		return err

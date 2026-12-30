@@ -4,7 +4,7 @@ import type { LockView } from '../../shared/ipc-contract';
 import type { SyncScheduler } from '../sync/scheduler';
 
 export interface SyncHandlersDependencies {
-  sync: Pick<SyncScheduler, 'etat' | 'synchroniser' | 'etatVerrou' | 'prendreVerrou' | 'quitterPage' | 'pagesEnAttente'>;
+  sync: Pick<SyncScheduler, 'etat' | 'synchroniserEnEntier' | 'etatVerrou' | 'prendreVerrou' | 'quitterPage' | 'pagesEnAttente'>;
   /** Montre un fichier du vault (chemin relatif déjà vérifié) dans le gestionnaire de fichiers. */
   montrerFichier: (chemin: string) => void;
 }
@@ -18,7 +18,7 @@ export function creerHandlersSync({ sync, montrerFichier }: SyncHandlersDependen
     lireEtat: async (): Promise<SyncStatus> => sync.etat(),
 
     synchroniser: async (): Promise<SyncStatus> => {
-      await sync.synchroniser();
+      await sync.synchroniserEnEntier();
       return sync.etat();
     },
 

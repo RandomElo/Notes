@@ -7,6 +7,7 @@ import { extraireTarGz, extraireZip } from './archive';
 import { verifierTexte } from './client';
 import { telechargerVers } from './download';
 import type { Telecharger } from './download';
+import { empreintesDeLanguageTool } from './downloads';
 import { reglagesDuServeur } from './launcher';
 import { estLanguageTool } from './server';
 import type { ServerState } from './server';
@@ -15,7 +16,7 @@ import type { InstalledVersions } from './versions';
 
 /** On ne cherche pas plus d'une fois par jour, sauf demande depuis les réglages. */
 export const intervalleDeVerificationMs = 24 * 3600 * 1000;
-/** LanguageTool ne publie pas d'empreinte : on borne au moins ce qu'on accepte de télécharger. */
+/** Borne ce qu'on accepte de télécharger, avant même de vérifier l'empreinte. */
 const tailleMaxDeLanguageTool = 800_000_000;
 const delaiDEssaiMs = 120_000;
 
@@ -126,6 +127,8 @@ export interface UpdaterDependencies {
   surEtat: (etat: SpellcheckUpdate) => void;
   essayer?: (candidat: Candidat) => Promise<string | null>;
   maintenant?: () => number;
+  /** Versions de LanguageTool installables et leur empreinte. Par défaut celles de l'application. */
+  empreintes?: Readonly<Record<string, string>>;
 }
 
 interface Journal {
@@ -141,8 +144,9 @@ const fichierDuJournal = 'mise-a-jour.json';
  * téléchargée à côté, essayée sur un port à part, puis mise à la place de
  * l'ancienne et le serveur relancé. Si l'essai échoue, rien ne change ; si le
  * serveur ne redémarre pas, l'ancienne version revient. Java est vérifié par
- * l'empreinte que publie Adoptium ; LanguageTool n'en publie pas, il ne l'est
- * que par https et par l'essai. Les n-grammes n'ont qu'une version.
+ * l'empreinte que publie Adoptium ; LanguageTool n'en publie pas, seules les
+ * versions dont l'empreinte est dans `downloads.ts` sont installées. Les
+ * n-grammes n'ont qu'une version.
  */
 export class LanguageToolUpdater {
   private journal: Journal = { derniereVerification: null, message: null };
@@ -208,10 +212,14 @@ export class LanguageToolUpdater {
     if (languagetool === null || java === null) {
       throw new Error('les versions publiées sont illisibles');
     }
-    const changerLanguageTool = comparerVersions(languagetool, versions.languagetool) > 0;
+    const attendue = (this.dependances.empreintes ?? empreintesDeLanguageTool)[languagetool];
+    const plusRecente = comparerVersions(languagetool, versions.languagetool) > 0;
+    // Sans empreinte connue de l'application, la version publiée n'est ni téléchargée ni lancée.
+    const changerLanguageTool = plusRecente && attendue !== undefined;
+    const enAttente = plusRecente && attendue === undefined ? ` LanguageTool ${languagetool} est publié, mais cette version de Notes ne sait pas encore le vérifier.` : '';
     const changerJava = java.nom !== versions.java;
     if (!changerLanguageTool && !changerJava) {
-      return 'À jour.';
+      return `À jour.${enAttente}`;
     }
 
     const preparation = `${dossier}.mise-a-jour`;
@@ -231,7 +239,10 @@ export class LanguageToolUpdater {
       if (changerLanguageTool) {
         const archive = join(preparation, 'languagetool.zip');
         const adresse = `${listeDesVersions}LanguageTool-${languagetool}.zip`;
-        await telechargerVers(archive, { adresse, libelle: 'LanguageTool', tailleMax: tailleMaxDeLanguageTool }, telecharger, signal);
+        const empreinte = await telechargerVers(archive, { adresse, libelle: 'LanguageTool', tailleMax: tailleMaxDeLanguageTool }, telecharger, signal);
+        if (empreinte !== attendue) {
+          throw new Error("LanguageTool : le fichier reçu n'est pas celui attendu (empreinte différente)");
+        }
         await extraireZip({ fichier: archive, destination: join(preparation, 'languagetool'), niveauxRetires: 1, surProgression: () => undefined, signal });
         await rm(archive);
         await access(join(preparation, 'languagetool', 'languagetool-server.jar'));
@@ -245,9 +256,9 @@ export class LanguageToolUpdater {
         preparation,
       });
       if (refus !== null) {
-        return `${libelle} essayé et refusé (${refus}) : l'installation actuelle est gardée.`;
+        return `${libelle} essayé et refusé (${refus}) : l'installation actuelle est gardée.${enAttente}`;
       }
-      return await this.remplacer(preparation, versions, nouvelles, { java: changerJava, languagetool: changerLanguageTool }, libelle);
+      return `${await this.remplacer(preparation, versions, nouvelles, { java: changerJava, languagetool: changerLanguageTool }, libelle)}${enAttente}`;
     } finally {
       await rm(preparation, { recursive: true, force: true }).catch(() => undefined);
     }

@@ -4,7 +4,7 @@ import { creerHandlersSync } from './sync';
 function monter() {
   const sync = {
     etat: vi.fn(() => ({ etat: 'synchronise' })),
-    synchroniser: vi.fn(async () => undefined),
+    synchroniserEnEntier: vi.fn(async () => undefined),
     etatVerrou: vi.fn(async () => ({ etat: 'libre' })),
     prendreVerrou: vi.fn(async () => ({ ok: true })),
     quitterPage: vi.fn(async () => undefined),
@@ -54,7 +54,7 @@ describe('handlers sync', () => {
   it('rend l’état après la synchronisation, et n’attend pas le départ d’une page', async () => {
     const { handlers, sync } = monter();
     expect(await handlers.synchroniser()).toEqual({ etat: 'synchronise' });
-    expect(sync.synchroniser).toHaveBeenCalledBefore(sync.etat);
+    expect(sync.synchroniserEnEntier).toHaveBeenCalledBefore(sync.etat);
     sync.quitterPage.mockImplementation(() => Promise.reject(new Error('NAS parti')));
     await expect(handlers.quitterPage({ chemin: 'A' })).resolves.toBeUndefined();
   });

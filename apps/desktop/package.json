@@ -31,7 +31,7 @@
     "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^5.2.0",
     "diff": "^9.0.0",
-    "electron": "44.5.1",
+    "electron": "44.13.3",
     "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
     "emojibase-data": "^17.0.0",
@@ -41,8 +41,8 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "tailwindcss": "^4.3.3",
-    "tar": "^7.5.22",
-    "vite": "^7.3.6",
+    "tar": "^8.2.3",
+    "vite": "^7.3.8",
     "yauzl": "^3.4.0"
   }
 }

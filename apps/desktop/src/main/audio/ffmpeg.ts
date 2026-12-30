@@ -11,9 +11,15 @@ const lancerParDefaut: Lancer = (binaire, argumentsDeLancement) =>
   // Environnement vide : ffmpeg n'a besoin de rien, et rien du poste ne passe.
   spawn(binaire, argumentsDeLancement, { env: {}, stdio: ['ignore', 'pipe', 'pipe'] });
 
+/**
+ * Contenu venu du NAS : un fichier « .m4a » peut être une liste de lecture qui en désigne d'autres. Seuls les
+ * conteneurs audio et vidéo sont reconnus, et seul le protocole des fichiers est ouvert.
+ */
+const entreeSure = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,ogg,wav,w64,mp3,flac,aac,amr,amrnb,amrwb,asf,asf_o,aiff,caf,ape,wv,tta,ac3,eac3,dts,dtshd,au,rm,gsm,voc,mpc,mpc8,tak,dsf,iff,avi,mpeg,mpegts,flv,oma'];
+
 /** Arguments de la conversion : le fichier, sans la vidéo, en WAV PCM 16 bits mono à 16 kHz sur la sortie. */
 export function argumentsDeConversion(fichier: string): string[] {
-  return ['-hide_banner', '-loglevel', 'error', '-nostdin', '-i', `file:${fichier}`, '-vn', '-sn', '-dn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'];
+  return ['-hide_banner', '-loglevel', 'error', '-nostdin', ...entreeSure, '-i', `file:${fichier}`, '-vn', '-sn', '-dn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'];
 }
 
 /**
@@ -93,7 +99,7 @@ export function dureeAudio(binaire: string, fichier: string, lancer: Lancer = la
     let processus: ChildProcess;
     try {
       // Sans fichier de sortie, ffmpeg décrit l'entrée puis s'arrête en erreur : c'est voulu.
-      processus = lancer(binaire, ['-hide_banner', '-nostdin', '-i', `file:${fichier}`]);
+      processus = lancer(binaire, ['-hide_banner', '-nostdin', ...entreeSure, '-i', `file:${fichier}`]);
     } catch {
       resoudre(null);
       return;

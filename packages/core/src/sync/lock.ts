@@ -12,6 +12,8 @@ import { nomDuVerrou } from './scan';
 
 /** Au-delà, un verrou sans nouvelles est périmé et se reprend sans demander. */
 export const dureeDeVieDuVerrouMs = 90_000;
+/** Un heartbeat plus en avance que cela sur notre horloge ne vient pas d'un appareil qui écrit maintenant. */
+export const avanceDHorlogeToleree = 5 * 60_000;
 /** Sans frappe depuis ce délai, le desktop relâche le verrou, une fois la page poussée sur le NAS. */
 export const inactiviteAvantRelacheMs = 10_000;
 /** Après la pose, le verrou est relu une dernière fois passé ce délai : un appareil qui le posait en même temps a eu le temps d'écrire. */
@@ -89,7 +91,8 @@ export function etatDuVerrou(verrou: LockFile | null | 'illisible', appareil: st
   if (verrou.appareil === appareil) {
     return { etat: 'a_moi' };
   }
-  if (maintenant - verrou.heartbeat > dureeDeVieDuVerrouMs) {
+  const silence = maintenant - verrou.heartbeat;
+  if (silence > dureeDeVieDuVerrouMs || silence < -avanceDHorlogeToleree) {
     return { etat: 'perime', nom: verrou.nom };
   }
   return { etat: 'autre', nom: verrou.nom, heartbeat: verrou.heartbeat };

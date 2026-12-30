@@ -1,7 +1,7 @@
 import { LocalFsError } from '../fs/local-fs';
 import type { LocalFs } from '../fs/local-fs';
 import { dossierParent, estDansDossier, joindreChemins, nomDeBase } from '../fs/paths';
-import { RemoteFsError, estErreurDeSession } from '../fs/remote-fs';
+import { RemoteFsError, estErreurDeSession, tailleMaxDeFichier } from '../fs/remote-fs';
 import type { RemoteFs } from '../fs/remote-fs';
 import { fichierPage } from '../page/types';
 import { fichierOrdre } from '../vault/order';
@@ -9,7 +9,7 @@ import { alignerLaCasse, collisionsDeCasse } from './case';
 import { estSauvegardeDeConflit, sauvegarderVersionDistante } from './conflict';
 import { calculerDelta, memeTampon } from './delta';
 import { sha256 } from './hash';
-import { chargerIndex, enregistrerIndex } from './index-store';
+import { chargerIndex, enregistrerIndexSiChange } from './index-store';
 import type { FileStamp, IndexEntry, IndexStore, SyncIndex } from './index-store';
 import { chercherSuppressionsEnMasse, videParLaCorbeille } from './mass-deletion';
 import type { SuppressionsEnMasse } from './mass-deletion';
@@ -35,6 +35,23 @@ export interface SyncContext {
    * écrasé sans sauvegarde. Par défaut, rien n'est mis en file.
    */
   exclusion?: <T>(tache: () => Promise<T>) => Promise<T>;
+  /** Empreinte SHA-256 en hexadécimal. Par défaut la version en TypeScript ; le desktop donne celle de Node. */
+  empreinte?: (octets: Uint8Array) => string;
+  /** Le relevé précédent du NAS, pour ne relister que ce qui a changé. Sans elle, chaque relevé est complet. */
+  memoire?: MemoireDuReleve;
+}
+
+/** Au-delà, le relevé suivant est complet : c'est le délai le plus long pour voir un fichier réécrit sur place par un autre outil. */
+export const intervalleDesRelevesComplets = 60_000;
+
+export interface MemoireDuReleve {
+  /** null : le prochain relevé est complet. */
+  releve: Releve | null;
+  completLe: number;
+}
+
+export function memoireVide(): MemoireDuReleve {
+  return { releve: null, completLe: 0 };
 }
 
 export interface CycleReport {
@@ -75,18 +92,20 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
   const indexAuDepart = JSON.stringify(index);
   const { releve: releveLocal, refuses } = await releverLocal(local);
   const debutReleveDistant = contexte.maintenant();
-  const releveDistant = await releverDistant(distant);
+  const releveDistant = await releverLeNas(contexte, index);
   const dureeReleveDistant = contexte.maintenant() - debutReleveDistant;
   // Le NAS ne distingue pas les majuscules : deux noms qui ne diffèrent que par la casse sont laissés de côté,
   // et un changement de casse devient un renommage (voir case.ts).
   const exclus = [...new Set([...collisionsDeCasse(releveLocal), ...collisionsDeCasse(releveDistant)])];
+  // Un fichier trop gros est laissé tel quel des deux côtés : ni envoyé, ni reçu, ni tenu pour supprimé.
+  const tropGros = [...new Set([...fichiersTropGros(releveLocal), ...fichiersTropGros(releveDistant)])].sort();
   const renommages = await alignerLaCasse(local, distant, releveLocal, releveDistant, index, exclus);
   let delta = calculerDelta(releveLocal, releveDistant, index);
   // Un côté vidé par la corbeille n'est pas un disque démonté : les suppressions sont voulues.
   if (delta.indexIgnore && (await videParLaCorbeille(contexte, index))) {
     delta = calculerDelta(releveLocal, releveDistant, index, false);
   }
-  let actions = delta.actions.filter((action) => !exclus.some((exclu) => estDansDossier(action.chemin, exclu)));
+  let actions = delta.actions.filter((action) => !tropGros.includes(action.chemin) && !exclus.some((exclu) => estDansDossier(action.chemin, exclu)));
   // Trop de suppressions d'un coup : aucune n'est faite, l'index les garde et les cycles suivants les reverront.
   const enMasse = delta.indexIgnore ? null : await chercherSuppressionsEnMasse(contexte, actions, index, releveLocal, releveDistant);
   if (enMasse !== null) {
@@ -101,7 +120,10 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
     conflits: [],
     sauvegardes: [],
     reportes: [],
-    erreurs: exclus.map((chemin) => ({ chemin, message: 'Un autre nom ne diffère de celui-ci que par les majuscules : le NAS ne sait pas les distinguer.' })),
+    erreurs: [
+      ...exclus.map((chemin) => ({ chemin, message: 'Un autre nom ne diffère de celui-ci que par les majuscules : le NAS ne sait pas les distinguer.' })),
+      ...tropGros.map((chemin) => ({ chemin, message: `Fichier de plus de ${tailleMaxDeFichier / 1024 / 1024} Mo : il n'est pas synchronisé.` })),
+    ],
     refuses,
     indexIgnore: delta.indexIgnore,
     durees: { releveDistant: dureeReleveDistant, total: 0 },
@@ -196,17 +218,48 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
     }
   } finally {
     index.dossiers = [...dossiers].sort();
-    if (JSON.stringify(index) !== indexAuDepart) {
-      await enregistrerIndex(contexte.index, index);
+    await enregistrerIndexSiChange(contexte.index, index, indexAuDepart);
+    // Un transfert reporté ou en échec : le relevé gardé est peut-être faux, le suivant sera complet.
+    if (contexte.memoire !== undefined && (rapport.reportes.length > 0 || rapport.erreurs.length > 0)) {
+      contexte.memoire.releve = null;
     }
   }
 
   const supprimes = new Set(rapport.supprimesLocal);
-  rapport.sauvegardes = [...releveLocal.keys(), ...rapport.tires, ...rapport.conflits]
-    .filter((chemin, position, tous) => estSauvegardeDeConflit(chemin) && !supprimes.has(chemin) && tous.indexOf(chemin) === position)
+  rapport.sauvegardes = [...new Set([...releveLocal.keys(), ...rapport.tires, ...rapport.conflits])]
+    .filter((chemin) => estSauvegardeDeConflit(chemin) && !supprimes.has(chemin))
     .sort();
   rapport.durees.total = contexte.maintenant() - debut;
   return rapport;
+}
+
+/**
+ * Relevé du NAS, incrémental quand c'est possible. Une absence n'est crue que d'un relevé complet : si un
+ * fichier ou un dossier connu de l'index manque au relevé incrémental, tout est relisté.
+ */
+async function releverLeNas({ distant, memoire, maintenant }: SyncContext, index: SyncIndex): Promise<Releve> {
+  if (memoire === undefined) {
+    return releverDistant(distant);
+  }
+  const instant = maintenant();
+  const precedent = memoire.releve;
+  // Oublié avant le relevé : une panne au milieu ne laisse pas une mémoire d'un autre âge.
+  memoire.releve = null;
+  if (precedent !== null && instant - memoire.completLe < intervalleDesRelevesComplets) {
+    const releve = await releverDistant(distant, precedent);
+    if (Object.keys(index.fichiers).every((chemin) => releve.has(chemin)) && index.dossiers.every((chemin) => releve.has(chemin))) {
+      memoire.releve = new Map(releve);
+      return releve;
+    }
+  }
+  const releve = await releverDistant(distant);
+  memoire.releve = new Map(releve);
+  memoire.completLe = instant;
+  return releve;
+}
+
+function fichiersTropGros(releve: Releve): string[] {
+  return [...releve].filter(([, entree]) => !entree.estDossier && entree.taille > tailleMaxDeFichier).map(([chemin]) => chemin);
 }
 
 /**
@@ -261,7 +314,7 @@ class Transferts {
     if (local === null || local === 'change' || distant === 'change') {
       throw new Reporte();
     }
-    const hash = sha256(contenu);
+    const hash = this.empreinte(contenu);
     const connu = this.index.fichiers[chemin];
     // Seule la date a changé sur le poste : rien à envoyer.
     if (connu !== undefined && connu.hash === hash && distant !== null && memeTampon(distant, connu.distant)) {
@@ -286,7 +339,7 @@ class Transferts {
     if (distant === null || distant === 'change') {
       throw new Reporte();
     }
-    const hash = sha256(contenu);
+    const hash = this.empreinte(contenu);
     await this.enExclusion(async () => {
       const local = await this.verifierLocal(chemin);
       if (local === 'change') {
@@ -324,8 +377,8 @@ class Transferts {
     if (local === null || local === 'change' || distant === null || distant === 'change') {
       throw new Reporte();
     }
-    const hashLocal = sha256(contenuLocal);
-    const hashDistant = sha256(contenuDistant);
+    const hashLocal = this.empreinte(contenuLocal);
+    const hashDistant = this.empreinte(contenuDistant);
     const connu = this.index.fichiers[chemin];
 
     if (hashLocal === hashDistant) {
@@ -394,6 +447,10 @@ class Transferts {
     if (verrou.etat === 'autre') {
       throw new Reporte();
     }
+  }
+
+  private empreinte(octets: Uint8Array): string {
+    return (this.contexte.empreinte ?? sha256)(octets);
   }
 
   /** Une vérification du disque et l'écriture qui la suit, sans qu'un enregistrement de page se glisse entre les deux. */

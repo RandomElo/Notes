@@ -18,6 +18,12 @@ export interface RemoteFs {
   supprimer(chemin: string): Promise<void>;
 }
 
+/**
+ * Plus gros fichier transporté vers ou depuis le NAS. Il passe entier en mémoire et en base64 : le compagnon
+ * SMB refuse de lire au-delà (même valeur dans `internal/smbfs/operations.go`).
+ */
+export const tailleMaxDeFichier = 48 * 1024 * 1024;
+
 export interface RemoteEntry {
   nom: string;
   estDossier: boolean;
@@ -33,6 +39,8 @@ export type RemoteFsErrorCode =
   | 'identifiants_refuses'
   | 'partage_introuvable'
   | 'chiffrement_absent'
+  /** Une autre machine que le NAS déjà vu répond à cette adresse : les identifiants ne sont pas envoyés. */
+  | 'identite_inconnue'
   | 'introuvable'
   | 'existe_deja'
   | 'dossier_non_vide'
@@ -46,6 +54,7 @@ const codesConnus: ReadonlySet<string> = new Set<RemoteFsErrorCode>([
   'identifiants_refuses',
   'partage_introuvable',
   'chiffrement_absent',
+  'identite_inconnue',
   'introuvable',
   'existe_deja',
   'dossier_non_vide',
@@ -65,7 +74,7 @@ export function estErreurDeSession(erreur: unknown): boolean {
   return erreur instanceof RemoteFsError && codesDeSession.has(erreur.code);
 }
 
-const codesDeSession: ReadonlySet<RemoteFsErrorCode> = new Set<RemoteFsErrorCode>(['injoignable', 'identifiants_refuses', 'partage_introuvable', 'chiffrement_absent', 'non_connecte']);
+const codesDeSession: ReadonlySet<RemoteFsErrorCode> = new Set<RemoteFsErrorCode>(['injoignable', 'identifiants_refuses', 'partage_introuvable', 'chiffrement_absent', 'identite_inconnue', 'non_connecte']);
 
 export class RemoteFsError extends Error {
   readonly code: RemoteFsErrorCode;

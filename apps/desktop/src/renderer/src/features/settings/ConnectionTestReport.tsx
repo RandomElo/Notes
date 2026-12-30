@@ -8,6 +8,7 @@ const conseils: Partial<Record<Extract<ConnectionTestResult, { ok: false }>['err
   chiffrement_absent:
     'Le NAS doit accepter SMB 3 avec le chiffrement du transport « défini par le client » ou « forcé ».',
   acces_refuse: "Ce compte n'a pas le droit d'écrire dans ce partage.",
+  identite_inconnue: 'Si tu as changé de NAS, oublie le mot de passe puis ressaisis-le.',
 };
 
 /** Résultat du test de connexion : étapes passées, durées, et protection de la session. */

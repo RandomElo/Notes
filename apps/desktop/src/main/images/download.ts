@@ -1,4 +1,5 @@
 import { natureDImage, tailleMaxAvantConversion } from '@notes/core';
+import { adresseInterdite } from '../links/blocked-hosts';
 
 /** Délai au-delà duquel un téléchargement est abandonné : l'édition n'attend jamais le réseau. */
 export const delaiDeTelechargementMs = 20_000;
@@ -34,6 +35,9 @@ export async function telechargerImage(adresse: string, recuperer: Recuperer, de
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     return { ok: false, message: 'Seuls les liens http et https se téléchargent.' };
+  }
+  if (adresseInterdite(url.href)) {
+    return { ok: false, message: "les adresses de ce poste ne se téléchargent pas." };
   }
   let reponse: Response;
   try {

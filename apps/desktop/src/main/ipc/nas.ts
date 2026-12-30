@@ -16,11 +16,13 @@ export interface NasHandlersDependencies {
   creerConnexion: (identifiants: CompanionCredentials) => TestableConnection;
   /** Réglages ou mot de passe changés : la sync repart sur une connexion neuve. */
   surChangement?: () => void;
+  /** Mot de passe oublié : le NAS reconnu à cette adresse l'est aussi. */
+  oublierIdentite?: () => Promise<void>;
 }
 
 /** Handlers des canaux « nas: ». Les entrées viennent du renderer : rien n'est supposé valide. */
 export function creerHandlersNas(dependances: NasHandlersDependencies) {
-  const { reglages, secrets, creerConnexion, surChangement } = dependances;
+  const { reglages, secrets, creerConnexion, surChangement, oublierIdentite } = dependances;
   let testEnCours = false;
 
   const lireEtat = async (): Promise<NasState> => ({
@@ -61,6 +63,7 @@ export function creerHandlersNas(dependances: NasHandlersDependencies) {
 
   const oublierMotDePasse = async (): Promise<NasState> => {
     await secrets.oublier(cleMotDePasse);
+    await oublierIdentite?.();
     surChangement?.();
     return lireEtat();
   };

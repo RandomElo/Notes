@@ -21,6 +21,8 @@ interface PendingRequest {
 }
 
 const delaiParDefautMs = 45_000;
+/** Plus longue réponse acceptée : un fichier de 48 Mo en base64 en fait 64. */
+const longueurMaxDUneReponse = 96 * 1024 * 1024;
 
 /** Lance le binaire sans rien lui transmettre de l'environnement du poste. */
 export function lanceurDeBinaire(cheminBinaire: string): CompanionLauncher {
@@ -35,7 +37,9 @@ export function lanceurDeBinaire(cheminBinaire: string): CompanionLauncher {
 export class CompanionProcess {
   private enfant: CompanionChild | null = null;
   private prochainId = 1;
-  private reste = '';
+  /** Morceaux de la ligne en cours, réunis une seule fois à son dernier. */
+  private morceaux: string[] = [];
+  private longueur = 0;
   private readonly enAttente = new Map<number, PendingRequest>();
   private readonly ecouteursArret = new Set<() => void>();
 
@@ -84,7 +88,8 @@ export class CompanionProcess {
     }
     const enfant = this.lancer();
     this.enfant = enfant;
-    this.reste = '';
+    this.morceaux = [];
+    this.longueur = 0;
     enfant.stdout.setEncoding('utf8');
     enfant.stdout.on('data', (morceau: string) => {
       if (this.enfant === enfant) {
@@ -98,11 +103,23 @@ export class CompanionProcess {
   }
 
   private recevoir(morceau: string): void {
-    const lignes = (this.reste + morceau).split('\n');
-    this.reste = lignes.pop() ?? '';
-    for (const ligne of lignes) {
+    let debut = 0;
+    for (let fin = morceau.indexOf('\n'); fin !== -1; fin = morceau.indexOf('\n', debut)) {
+      this.morceaux.push(morceau.slice(debut, fin));
+      const ligne = this.morceaux.join('');
+      this.morceaux = [];
+      this.longueur = 0;
+      debut = fin + 1;
       if (ligne.trim() !== '') {
         this.traiterLigne(ligne);
+      }
+    }
+    if (debut < morceau.length) {
+      this.morceaux.push(morceau.slice(debut));
+      this.longueur += morceau.length - debut;
+      if (this.longueur > longueurMaxDUneReponse) {
+        this.morceaux = [];
+        this.arreter();
       }
     }
   }

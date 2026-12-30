@@ -50,6 +50,7 @@ const messagesDEchec: Partial<Record<RemoteFsErrorCode, string>> = {
   partage_introuvable: 'Partage introuvable sur le NAS',
   chiffrement_absent: 'Connexion refusée : le NAS ne chiffre pas les échanges',
   acces_refuse: 'Accès refusé par le NAS',
+  identite_inconnue: 'Une autre machine répond à l’adresse du NAS : identifiants non envoyés',
 };
 
 /**

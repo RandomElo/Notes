@@ -1,4 +1,5 @@
 import { natureDImage } from '@notes/core';
+import { adresseInterdite } from './blocked-hosts';
 import type { Recuperer } from '../images/download';
 import { adressesDeFavicon, estUneIco, titreDeLaPage } from './site-page';
 
@@ -71,6 +72,9 @@ export async function apercuDuSite(adresse: string, recuperer: Recuperer, delaiM
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     return { ok: false, message: 'Seuls les liens http et https deviennent des mentions.' };
   }
+  if (adresseInterdite(url.href)) {
+    return { ok: false, message: "Les adresses de ce poste ne deviennent pas des mentions." };
+  }
   let reponse: Response;
   try {
     reponse = await recuperer(url.href, { signal: AbortSignal.timeout(delaiMs), redirect: 'follow', credentials: 'omit' });
@@ -90,7 +94,7 @@ export async function apercuDuSite(adresse: string, recuperer: Recuperer, delaiM
   const pageFinale = reponse.url === '' ? url.href : reponse.url;
 
   let favicon: Uint8Array | null = null;
-  for (const lien of adressesDeFavicon(html, pageFinale).slice(0, essaisDeFavicon)) {
+  for (const lien of adressesDeFavicon(html, pageFinale).filter((lien) => !adresseInterdite(lien)).slice(0, essaisDeFavicon)) {
     try {
       const icone = await recuperer(lien, { signal: AbortSignal.timeout(delaiMs), redirect: 'follow', credentials: 'omit' });
       if (!icone.ok) {
