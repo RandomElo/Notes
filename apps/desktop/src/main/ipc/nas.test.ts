@@ -42,8 +42,22 @@ describe('handlers nas', () => {
     expect(await readFile(join(dossier, 'secrets.enc'), 'utf8')).not.toContain('secret-du-nas');
 
     // Un second enregistrement sans mot de passe garde l'ancien.
-    expect((await handlers.enregistrer({ ...saisie, hote: 'nas.local' })).ok).toBe(true);
+    expect((await handlers.enregistrer({ ...saisie, dossierVault: 'Autre' })).ok).toBe(true);
     expect((await handlers.lireEtat()).motDePasse).toBe('enregistre');
+  });
+
+  it("redemande le mot de passe quand l'adresse ou le compte change", async () => {
+    const { handlers, recus } = await monter();
+    await handlers.enregistrer({ ...saisie, motDePasse: 'secret' });
+    for (const changee of [{ ...saisie, hote: '192.0.2.11' }, { ...saisie, utilisateur: 'autre' }]) {
+      expect(await handlers.enregistrer(changee)).toEqual({
+        ok: false,
+        erreurs: { motDePasse: 'L’adresse ou le compte a changé : ressaisis le mot de passe.' },
+      });
+    }
+    expect((await handlers.lireEtat()).reglages).toEqual(saisie);
+    expect(recus).toEqual([]);
+    expect((await handlers.enregistrer({ ...saisie, hote: '192.0.2.11', motDePasse: 'secret' })).ok).toBe(true);
   });
 
   it('refuse une saisie malformée venue du renderer', async () => {

@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RemoteFsError } from '../fs/remote-fs';
+import { versTexte } from '../fs/utf8';
 import { MemoryIndexStore, MemoryLocalFs, contexteDeTest } from '../testing/memory-fs';
 import { enregistrerCorps } from '../vault/content';
 import { MemoryRemoteFs } from '../testing/memory-remote-fs';
-import { etatLocalDePage, synchroniser } from './engine';
+import { transfererCorbeille } from '../trash/trash';
+import { etatLocalDePage, pagesNonPoussees, synchroniser } from './engine';
 import { ecrireVerrou } from './lock';
 
 const instant = Date.UTC(2026, 9, 3, 12, 0, 0);
@@ -156,6 +158,38 @@ describe('synchroniser', () => {
     expect(a.fs.contenu()).toEqual(nas.contenu());
   });
 
+  it('ne supprime pas sur le NAS un fichier qui y est modifié pendant le cycle', async () => {
+    const { nas, a } = deuxAppareils({ 'Alpha/page.md': 'v1\n', 'Beta/page.md': 'b\n' });
+    await a.cycle();
+    await a.fs.supprimer('Alpha/page.md');
+    nas.avantOperation = (operation, chemin) => {
+      if (operation === 'infos' && chemin === 'Alpha/page.md') {
+        nas.avantOperation = null;
+        nas.poser('Alpha/page.md', 'modifié entre-temps\n');
+      }
+    };
+    const rapport = await a.cycle();
+    expect(rapport.reportes).toEqual(['Alpha/page.md']);
+    expect(rapport.supprimesDistant).toEqual([]);
+    expect(nas.contenu()['Alpha/page.md']).toBe('modifié entre-temps\n');
+  });
+
+  it('ne supprime pas sur le poste un fichier qui y est modifié pendant le cycle', async () => {
+    const { nas, a } = deuxAppareils({ 'Alpha/page.md': 'v1\n', 'Beta/page.md': 'b\n' });
+    await a.cycle();
+    nas.retirer('Alpha/page.md');
+    nas.avantOperation = (operation, chemin) => {
+      if (operation === 'infos' && chemin === 'Alpha/page.md') {
+        nas.avantOperation = null;
+        void a.fs.ecrireTexte('Alpha/page.md', 'frappe entre-temps\n');
+      }
+    };
+    const rapport = await a.cycle();
+    expect(rapport.reportes).toEqual(['Alpha/page.md']);
+    expect(rapport.supprimesLocal).toEqual([]);
+    expect(a.fs.contenu()['Alpha/page.md']).toBe('frappe entre-temps\n');
+  });
+
   it('ne transporte ni les verrous, ni les fichiers temporaires, ni la corbeille du NAS', async () => {
     const { nas, a } = deuxAppareils({ 'Alpha/page.md': 'a\n', 'Alpha/.page.md.1a2b.tmp': 'moitié' });
     nas.poser('Beta/page.md', 'b\n');
@@ -299,6 +333,15 @@ describe('synchroniser', () => {
     expect(await etatLocalDePage(a.fs, a.index, 'vault', 'Beta')).toBe('absente');
   });
 
+  it('lit l’index une seule fois pour toutes les pages demandées', async () => {
+    const { a } = deuxAppareils({ 'Alpha/page.md': 'a\n', 'Beta/page.md': 'b\n', 'Gamma/page.md': 'c\n' });
+    await a.cycle();
+    await a.fs.ecrireTexte('Beta/page.md', 'nouveau\n');
+    const lecture = vi.spyOn(a.index, 'lire');
+    expect(await pagesNonPoussees(a.fs, a.index, 'vault', ['Alpha', 'Beta', 'Gamma', 'Absente'])).toEqual(['Beta']);
+    expect(lecture).toHaveBeenCalledTimes(1);
+  });
+
   it('repart d’un index vide quand le couple de dossiers change', async () => {
     const { nas, a } = deuxAppareils({ 'Alpha/page.md': 'a\n' });
     await a.cycle();
@@ -367,5 +410,173 @@ describe('enregistrement d’une page pendant un cycle (« Forcer l’édition �
     expect(versions.some((texte) => texte.includes('écrit sur b'))).toBe(true);
     // Les deux appareils finissent avec les mêmes fichiers.
     expect(b.fs.contenu()).toEqual(disqueA.contenu());
+  });
+});
+
+describe('verrou d’un autre appareil', () => {
+  const verrou = (appareil: string, heartbeat: number): string => versTexte(ecrireVerrou({ appareil, nom: appareil, pid: 1, heartbeat }));
+
+  async function monter() {
+    const { nas, a } = deuxAppareils({ 'Alpha/page.md': 'v1\n', 'Alpha/.order': 'x\n', '.order': 'y\n' });
+    await a.cycle();
+    await a.fs.ecrireTexte('Alpha/page.md', 'v2\n');
+    await a.fs.ecrireTexte('Alpha/.order', 'x2\n');
+    await a.fs.ecrireTexte('.order', 'y2\n');
+    return { nas, a };
+  }
+
+  it('retient la page et l’ordre du dossier verrouillé, puis les pousse une fois le verrou rendu', async () => {
+    const { nas, a } = await monter();
+    nas.poser('Alpha/.lock', verrou('telephone', instant));
+    const rapport = await a.cycle();
+    expect(rapport.reportes.sort()).toEqual(['Alpha/.order', 'Alpha/page.md']);
+    expect(rapport.pousses).toEqual(['.order']);
+    expect(nas.contenu()['Alpha/page.md']).toBe('v1\n');
+
+    nas.retirer('Alpha/.lock');
+    expect((await a.cycle()).pousses.sort()).toEqual(['Alpha/.order', 'Alpha/page.md']);
+  });
+
+  it('ne supprime du NAS ni la page ni l’ordre d’un dossier verrouillé', async () => {
+    const { nas, a } = await monter();
+    await a.fs.supprimer('Alpha/page.md');
+    await a.fs.supprimer('Alpha/.order');
+    nas.poser('Alpha/.lock', verrou('telephone', instant));
+    const rapport = await a.cycle();
+    expect(rapport.reportes.sort()).toEqual(['Alpha/.order', 'Alpha/page.md']);
+    expect(rapport.supprimesDistant).toEqual([]);
+    expect(Object.keys(nas.contenu())).toEqual(expect.arrayContaining(['Alpha/.order', 'Alpha/page.md']));
+
+    nas.retirer('Alpha/.lock');
+    expect((await a.cycle()).supprimesDistant).toEqual(expect.arrayContaining(['Alpha/.order', 'Alpha/page.md']));
+  });
+
+  it('pousse malgré son propre verrou ou un verrou périmé', async () => {
+    for (const contenu of [verrou('a', instant), verrou('telephone', instant - 91_000)]) {
+      const { nas, a } = await monter();
+      nas.poser('Alpha/.lock', contenu);
+      expect((await a.cycle()).reportes).toEqual([]);
+      expect(nas.contenu()['Alpha/page.md']).toBe('v2\n');
+    }
+  });
+
+  it('ne crée pas de sauvegarde de conflit tant que la page est verrouillée', async () => {
+    const { nas, a } = await monter();
+    nas.poser('Alpha/page.md', 'écrit ailleurs\n');
+    nas.poser('Alpha/.lock', verrou('telephone', instant));
+    const rapport = await a.cycle();
+    expect(rapport.conflits).toEqual([]);
+    expect(rapport.reportes).toContain('Alpha/page.md');
+    expect(nas.contenu()['Alpha/page.md']).toBe('écrit ailleurs\n');
+  });
+});
+
+describe('suppressions en masse', () => {
+  /** Une page « Gros » avec onze sous-pages, à côté de trois petites : 15 fichiers. */
+  async function monter() {
+    const fichiers: Record<string, string> = { 'Gros/page.md': 'gros\n' };
+    for (let numero = 0; numero < 11; numero++) {
+      fichiers[`Gros/P${numero}/page.md`] = `page ${numero}\n`;
+    }
+    for (const nom of ['A', 'B', 'C']) {
+      fichiers[`${nom}/page.md`] = `${nom}\n`;
+    }
+    const { nas, a, b } = deuxAppareils(fichiers);
+    await a.cycle();
+    await b.cycle();
+    return { nas, a, b };
+  }
+
+  it('ne supprime rien sur le NAS quand le dossier des notes est presque vidé, et le redit au cycle suivant', async () => {
+    const { nas, a } = await monter();
+    await a.fs.supprimer('Gros');
+    await a.fs.ecrireTexte('A/page.md', 'A modifié\n');
+    for (const pousses of [['A/page.md'], []]) {
+      const rapport = await a.cycle();
+      expect(rapport.pousses).toEqual(pousses);
+      expect(rapport.supprimesDistant).toEqual([]);
+      expect(rapport.erreurs).toEqual([{ chemin: 'Dossier des notes', message: expect.stringContaining('12 fichiers sur 15') }]);
+    }
+    expect(nas.contenu()['Gros/P3/page.md']).toBe('page 3\n');
+  });
+
+  it('ne supprime rien sur le poste quand le NAS est presque vidé', async () => {
+    const { nas, a } = await monter();
+    nas.retirer('Gros');
+    const rapport = await a.cycle();
+    expect(rapport.supprimesLocal).toEqual([]);
+    expect(rapport.erreurs.map((erreur) => erreur.chemin)).toEqual(['NAS']);
+    expect(a.fs.contenu()['Gros/P3/page.md']).toBe('page 3\n');
+  });
+
+  it('reprend une fois les mêmes fichiers supprimés des deux côtés', async () => {
+    const { nas, a } = await monter();
+    await a.fs.supprimer('Gros');
+    nas.retirer('Gros');
+    const rapport = await a.cycle();
+    expect(rapport.erreurs).toEqual([]);
+  });
+
+  it('laisse passer le renommage d’un gros dossier, sur les deux appareils', async () => {
+    const { nas, a, b } = await monter();
+    await a.fs.renommer('Gros', 'Grand');
+    expect((await a.cycle()).erreurs).toEqual([]);
+    expect(nas.contenu()['Gros/P3/page.md']).toBeUndefined();
+    const recu = await b.cycle();
+    expect(recu.erreurs).toEqual([]);
+    expect(b.fs.contenu()).toEqual(a.fs.contenu());
+  });
+
+  it('laisse passer la mise à la corbeille d’un gros dossier, sur les deux appareils', async () => {
+    const { nas, a, b } = await monter();
+    const entree = '2026-10-03T12-00-00-000Z Gros';
+    await a.fs.creerDossier(`.trash/${entree}`);
+    await a.fs.ecrireTexte(`.trash/${entree}/.trashmeta.yaml`, 'kind: page\nname: Gros\npath: Gros\ndeleted: "2026-10-03T12:00:00.000Z"\n');
+    await a.fs.renommer('Gros', `.trash/${entree}/Gros`);
+    const rapport = await a.cycle();
+    expect(rapport.erreurs).toEqual([]);
+    expect(rapport.supprimesDistant).toContain('Gros/P3/page.md');
+
+    await transfererCorbeille(a.fs, nas);
+    const recu = await b.cycle();
+    expect(recu.erreurs).toEqual([]);
+    expect(recu.supprimesLocal).toContain('Gros/P3/page.md');
+  });
+});
+
+describe('dossier des notes vidé par la corbeille', () => {
+  async function monter() {
+    const { nas, a, b } = deuxAppareils({ '.order': '0199a0b0-0000-7000-8000-000000000001\n', 'Alpha/page.md': 'alpha\n' });
+    await a.cycle();
+    await b.cycle();
+    const entree = '2026-10-03T12-00-00-000Z Alpha';
+    await a.fs.creerDossier(`.trash/${entree}`);
+    await a.fs.ecrireTexte(`.trash/${entree}/.trashmeta.yaml`, 'kind: page\nname: Alpha\npath: Alpha\ndeleted: "2026-10-03T12:00:00.000Z"\n');
+    await a.fs.renommer('Alpha', `.trash/${entree}/Alpha`);
+    await a.fs.supprimer('.order');
+    return { nas, a, b };
+  }
+
+  it('supprime les pages du NAS, puis celles de l’autre appareil, au lieu de les redescendre', async () => {
+    const { nas, a, b } = await monter();
+    const rapport = await a.cycle();
+    expect(rapport.tires).toEqual([]);
+    expect(rapport.supprimesDistant).toContain('Alpha/page.md');
+    expect(nas.contenu()).toEqual({});
+
+    await transfererCorbeille(a.fs, nas);
+    const recu = await b.cycle();
+    expect(recu.pousses).toEqual([]);
+    expect(recu.supprimesLocal).toContain('Alpha/page.md');
+    expect(b.fs.contenu()).toEqual({});
+  });
+
+  it('garde le garde-fou quand un fichier manquant n’est dans aucune corbeille', async () => {
+    const { nas, a } = await monter();
+    await a.fs.supprimer('.trash');
+    const rapport = await a.cycle();
+    expect(rapport.indexIgnore).toBe(true);
+    expect(rapport.tires).toContain('Alpha/page.md');
+    expect(nas.contenu()['Alpha/page.md']).toBe('alpha\n');
   });
 });

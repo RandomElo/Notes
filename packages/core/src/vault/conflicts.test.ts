@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryLocalFs, contexteDeTest } from '../testing/memory-fs';
-import { comparerOrdres, ecarterConflitDOrdre, estConflitDOrdre, lireConflitDOrdre, lireConflit, listerConflits, resoudreConflit } from './conflicts';
+import { comparerOrdres, ecarterConflitDOrdre, estConflitDOrdre, lireConflitDOrdre, lireConflit, listerConflits, prendreConflitDOrdre, resoudreConflit } from './conflicts';
 
 const enTete = (modifie: string) => `---\nid: 0199a0b0-0000-7000-8000-000000000001\ntitle: Alpha\ncreated: 2026-01-01T00:00:00.000Z\nupdated: ${modifie}\n---\n`;
 const sauvegarde = 'Alpha/page.conflit-2026-10-03-190212.md';
@@ -68,6 +68,25 @@ describe('conflit de l’ordre des sous-pages', () => {
     expect(await fs.infos('Alpha/.order.conflit-2026-10-03-190212')).toBeNull();
     await expect(ecarterConflitDOrdre(contexte, sauvegarde)).rejects.toThrow();
     expect(await fs.infos(sauvegarde)).not.toBeNull();
+  });
+});
+
+describe('ordre mis de côté pris à la place de l’ordre actuel', () => {
+  it('écrit l’ordre mis de côté sans les pages disparues, puis écarte la sauvegarde', async () => {
+    const une = '0199a0b0-0000-7000-8000-000000000011';
+    const deux = '0199a0b0-0000-7000-8000-000000000012';
+    const disparue = '0199a0b0-0000-7000-8000-000000000099';
+    const fs = MemoryLocalFs.depuis({
+      'Alpha/page.md': enTete('2026-10-03T17:04:00.000Z'),
+      'Alpha/Une/page.md': `---\nid: ${une}\ntitle: Une\n---\n`,
+      'Alpha/Deux/page.md': `---\nid: ${deux}\ntitle: Deux\n---\n`,
+      'Alpha/.order': `${une}\n${deux}\n`,
+      'Alpha/.order.conflit-2026-10-03-190212': `${disparue}\n${deux}\n${une}\n`,
+    });
+    await prendreConflitDOrdre(contexteDeTest(fs), 'Alpha/.order.conflit-2026-10-03-190212');
+    expect(await fs.lireTexte('Alpha/.order')).toBe(`${deux}\n${une}\n`);
+    expect(await fs.infos('Alpha/.order.conflit-2026-10-03-190212')).toBeNull();
+    await expect(prendreConflitDOrdre(contexteDeTest(fs), 'Alpha/.order.conflit-2026-10-03-190212')).rejects.toThrow();
   });
 });
 

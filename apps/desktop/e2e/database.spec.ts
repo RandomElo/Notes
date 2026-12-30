@@ -301,3 +301,27 @@ test('une base en liste : case liée à l’état, lignes enchaînées par Entr�
   expect(await readFile(join(vault, 'Projets', 'page.md'), 'utf8')).not.toContain('view: list');
   await fermer(session);
 });
+
+test('passer en base une page qui a son propre tableau « Page » demande confirmation', async () => {
+  const preparation = await preparer();
+  const { vault } = preparation;
+  const fichier = join(vault, 'Projets', 'page.md');
+  await writeFile(fichier, `${await readFile(fichier, 'utf8')}\n| Page | Auteur |\n| --- | --- |\n| 12 | Hugo |\n`);
+  const avant = await readFile(fichier, 'utf8');
+  const session = await lancer(preparation);
+  const { page } = session;
+  await ouvrirPage(page, 'Projets');
+  await actionDePage(page, 'Passer en base de données');
+  const dialogue = page.getByRole('dialog', { name: 'Passer en base de données' });
+  await dialogue.getByRole('button', { name: /^Une page par ligne/ }).click();
+  await expect(dialogue).toContainText('la base va le remplacer');
+  await dialogue.getByRole('button', { name: 'Annuler' }).click();
+  await expect(dialogue).toHaveCount(0);
+  expect(await readFile(fichier, 'utf8')).toBe(avant);
+
+  await actionDePage(page, 'Passer en base de données');
+  await dialogue.getByRole('button', { name: /^Une page par ligne/ }).click();
+  await dialogue.getByRole('button', { name: 'Continuer' }).click();
+  await expect.poll(() => readFile(fichier, 'utf8')).not.toContain('Hugo');
+  await fermer(session);
+});

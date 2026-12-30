@@ -1,12 +1,14 @@
 import { assemblerVersions, comparerVersions } from '@notes/document';
 import { PageView } from '@notes/ui';
-import { ArrowLeft, Check, Eye, TriangleAlert } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Check, ChevronDown, Eye, TriangleAlert } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/ipc';
 import { adresseDImage } from '../images/image-url';
-import { blocsRetenus, choisirBloc, creerEtat, deplacerBloc, deplacerMorceau, garderTexte, recommencerTexte, restantes, retirerMorceau, toutPrendre } from './conflict-model';
+import { enregistrerBrouillon, lireBrouillon, oublierBrouillon } from './conflict-draft';
+import { blocsRetenus, choisirBloc, creerEtat, estReglee, deplacerBloc, deplacerMorceau, garderTexte, recommencerTexte, restantes, retirerMorceau, toutPrendre } from './conflict-model';
 import type { ConflictState, Cote } from './conflict-model';
 import { BlockLine, Marque, TextLine } from './ConflictLines';
+import { ScrollMarks, allerAuRepere } from './ScrollMarks';
 
 interface ConflictScreenProps {
   /** Chemin de la version mise de côté (`Page/page.conflit-[date].md`). */
@@ -57,12 +59,19 @@ export function ConflictScreen({ sauvegarde, titre, surFermeture }: ConflictScre
         return;
       }
       definirChargement({ etat: 'pret', ...lu });
-      definirEtat(creerEtat(comparerVersions(lu.corpsPage, lu.corpsSauvegarde)));
+      definirEtat(lireBrouillon(sauvegarde, lu.corpsPage, lu.corpsSauvegarde) ?? creerEtat(comparerVersions(lu.corpsPage, lu.corpsSauvegarde)));
     });
     return () => {
       actif = false;
     };
   }, [sauvegarde]);
+
+  // Chaque choix est gardé tout de suite : fermer la fenêtre ne perd rien.
+  useEffect(() => {
+    if (chargement.etat === 'pret' && etat.length > 0) {
+      enregistrerBrouillon(sauvegarde, chargement.corpsPage, chargement.corpsSauvegarde, etat);
+    }
+  }, [chargement, etat, sauvegarde]);
 
   const page = chargement.etat === 'pret' ? chargement.page : '';
   const resoudreImage = useCallback((src: string) => adresseDImage(page, src), [page]);
@@ -72,6 +81,16 @@ export function ConflictScreen({ sauvegarde, titre, surFermeture }: ConflictScre
   );
   const aRegler = restantes(etat);
   const differences = etat.filter((ligne) => ligne.genre !== 'pareil').length;
+  const zone = useRef<HTMLDivElement>(null);
+  const reperes = useMemo(() => etat.filter((ligne) => ligne.genre !== 'pareil').map((ligne) => ({ id: ligne.id, reglee: estReglee(ligne) })), [etat]);
+
+  /** Va à la prochaine différence à régler sous le haut de la zone, ou à la première s'il n'y en a plus en dessous. */
+  const allerALaSuivante = (): void => {
+    const aRegler = reperes.filter((repere) => !repere.reglee).map((repere) => repere.id);
+    if (zone.current !== null) {
+      allerAuRepere(zone.current, aRegler);
+    }
+  };
 
   const deplacer = (id: number, cote: Cote, avant: number): void => {
     const suivant = deplacerBloc(etat, id, cote, avant);
@@ -99,76 +118,82 @@ export function ConflictScreen({ sauvegarde, titre, surFermeture }: ConflictScre
       definirErreur(`La page n'a pas été enregistrée : ${enregistre.erreur.message}`);
       return;
     }
+    oublierBrouillon(sauvegarde);
     surFermeture(true);
   };
 
   return (
-    <div className="bg-fond text-texte -mr-6 -ml-12 min-h-full pr-6 pl-12">
-      <article className="mx-auto max-w-(--ui-largeur-contenu) pb-24">
-        <div className="bg-fond sticky top-0 z-20 -mx-2 flex items-center gap-2 px-2 py-2">
-          <p className="text-discret min-w-0 flex-1 truncate text-xs">{page.split('/').join(' / ')}</p>
-          {chargement.etat === 'pret' && (
-            <>
-              <span className="text-discret hidden text-xs whitespace-nowrap lg:inline">{aRegler === 0 ? 'Tout est réglé' : `${aRegler} sur ${differences} à régler`}</span>
-              <button type="button" onClick={() => definirEtat(toutPrendre(etat, 'a'))} className={classeBouton}>
-                Tout <Marque cote="a" />
-              </button>
-              <button type="button" onClick={() => definirEtat(toutPrendre(etat, 'b'))} className={classeBouton}>
-                Tout <Marque cote="b" />
-              </button>
-              <button type="button" aria-pressed={apercu} onClick={() => definirApercu(!apercu)} className={`${classeBouton} ${apercu ? 'bg-accent/25' : ''}`}>
-                <Eye className="size-3.5" aria-hidden="true" />
-                Aperçu
-              </button>
-              <button
-                type="button"
-                disabled={aRegler > 0 || envoi}
-                onClick={() => void valider()}
-                title={aRegler > 0 ? 'Il reste des différences à régler' : 'Enregistrer la page et supprimer la version mise de côté'}
-                className={`${classeBouton} bg-accent/30 hover:bg-accent/45`}
-              >
-                <Check className="size-3.5" aria-hidden="true" />
-                Valider
-              </button>
-            </>
-          )}
-          <button type="button" onClick={() => surFermeture(false)} title="Revenir à la page sans rien changer" className={classeBouton}>
-            <ArrowLeft className="size-3.5" aria-hidden="true" />
-            Retour
-          </button>
-        </div>
-
-        <h1 className="mt-6 mb-6 text-[2.4rem] leading-tight font-extrabold">{titre}</h1>
-
-        {chargement.etat === 'erreur' && (
-          <p role="alert" className="bg-erreur/10 rounded-md p-3 text-sm">
-            Cette version en conflit n'a pas pu être lue : {chargement.message}
-          </p>
-        )}
-
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="border-bordure flex shrink-0 items-center gap-2 border-b px-4 py-2">
+        <p className="text-discret min-w-0 flex-1 truncate text-xs">{page.split('/').join(' / ')}</p>
         {chargement.etat === 'pret' && (
           <>
-            <div className="border-alerte bg-alerte/12 mb-6 flex gap-3 rounded-md border-l-[3px] p-3 text-sm">
-              <TriangleAlert className="text-alerte mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <div className="space-y-1">
-                <p>Cette page a été modifiée sur deux appareils en même temps.</p>
-                <p className="text-discret">
-                  <Marque cote="a" /> la page, modifiée{heure(chargement.modifieLePage)}. <Marque cote="b" /> la version mise de côté, modifiée{heure(chargement.modifieLeSauvegarde)}. Choisis ce que la
-                  page garde à chaque différence : rien n'est modifié avant « Valider ».
-                </p>
-                {differences === 0 && <p>Les deux versions ont le même contenu : « Valider » supprime simplement la version mise de côté.</p>}
-              </div>
-            </div>
+            <span className="text-discret hidden text-xs whitespace-nowrap md:inline">{aRegler === 0 ? 'Tout est réglé' : `${aRegler} sur ${differences} à régler`}</span>
+            <button type="button" disabled={aRegler === 0 || apercu} onClick={allerALaSuivante} title="Aller à la prochaine différence à régler" className={classeBouton}>
+              <ChevronDown className="size-3.5" aria-hidden="true" />
+              Suivante
+            </button>
+            <button type="button" onClick={() => definirEtat(toutPrendre(etat, 'a'))} className={classeBouton}>
+              Tout <Marque cote="a" />
+            </button>
+            <button type="button" onClick={() => definirEtat(toutPrendre(etat, 'b'))} className={classeBouton}>
+              Tout <Marque cote="b" />
+            </button>
+            <button type="button" aria-pressed={apercu} onClick={() => definirApercu(!apercu)} className={`${classeBouton} ${apercu ? 'bg-accent/25' : ''}`}>
+              <Eye className="size-3.5" aria-hidden="true" />
+              Aperçu
+            </button>
+            <button
+              type="button"
+              disabled={aRegler > 0 || envoi}
+              onClick={() => void valider()}
+              title={aRegler > 0 ? 'Il reste des différences à régler' : 'Enregistrer la page et supprimer la version mise de côté'}
+              className={`${classeBouton} bg-accent/30 hover:bg-accent/45`}
+            >
+              <Check className="size-3.5" aria-hidden="true" />
+              Valider
+            </button>
+          </>
+        )}
+        <button type="button" onClick={() => surFermeture(false)} title="Revenir sans enregistrer la page (les choix sont gardés)" className={classeBouton}>
+          <ArrowLeft className="size-3.5" aria-hidden="true" />
+          Retour
+        </button>
+      </div>
 
-            {erreur !== null && (
-              <p role="alert" className="bg-erreur/10 mb-4 rounded-md p-3 text-sm">
-                {erreur}
+      <div className="flex min-h-0 flex-1">
+        <div ref={zone} className="bg-fond min-h-0 flex-1 overflow-y-auto px-10">
+          <article className="mx-auto max-w-(--ui-largeur-contenu) pb-24">
+            <h1 className="mt-6 mb-6 text-[2.4rem] leading-tight font-extrabold">{titre}</h1>
+
+            {chargement.etat === 'erreur' && (
+              <p role="alert" className="bg-erreur/10 rounded-md p-3 text-sm">
+                Cette version en conflit n'a pas pu être lue : {chargement.message}
               </p>
             )}
 
-            {apercu ? (
-              <PageView corps={resultat} resoudreImage={resoudreImage} />
-            ) : (
+            {chargement.etat === 'pret' && (
+              <>
+                <div className="border-alerte bg-alerte/12 mb-6 flex gap-3 rounded-md border-l-[3px] p-3 text-sm">
+                  <TriangleAlert className="text-alerte mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <p>
+                      <Marque cote="a" /> la page, modifiée{heure(chargement.modifieLePage)}. <Marque cote="b" /> l'autre version, modifiée{heure(chargement.modifieLeSauvegarde)}.
+                    </p>
+                    <p className="text-discret">La page n'est modifiée qu'à « Valider ». Les choix sont gardés si tu fermes.</p>
+                    {differences === 0 && <p>Les deux versions ont le même contenu : « Valider » supprime simplement l'autre version.</p>}
+                  </div>
+                </div>
+
+                {erreur !== null && (
+                  <p role="alert" className="bg-erreur/10 mb-4 rounded-md p-3 text-sm">
+                    {erreur}
+                  </p>
+                )}
+
+                {apercu ? (
+                  <PageView corps={resultat} resoudreImage={resoudreImage} />
+                ) : (
               <div
                 onDragOver={(evenement) => {
                   if (prise === null) {
@@ -229,10 +254,13 @@ export function ConflictScreen({ sauvegarde, titre, surFermeture }: ConflictScre
                 ))}
                 {cible === etat.length && <div className="bg-accent my-1 h-0.5" aria-hidden="true" />}
               </div>
+                )}
+              </>
             )}
-          </>
-        )}
-      </article>
+          </article>
+        </div>
+        {chargement.etat === 'pret' && !apercu && <ScrollMarks zone={zone} reperes={reperes} />}
+      </div>
     </div>
   );
 }

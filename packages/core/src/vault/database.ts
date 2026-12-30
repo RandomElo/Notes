@@ -73,11 +73,16 @@ export interface Base {
 
 /** La base d'une page : sa configuration (celle par défaut s'il n'y en a pas) et ses sous-pages importées. */
 export async function lireBase(fs: LocalFs, chemin: string): Promise<Base> {
+  return { config: await lireConfig(fs, chemin), lignes: await lignesDe(fs, await lireEnfants(fs, chemin), 1) };
+}
+
+/** La seule configuration : l'en-tête de la page de la base, sans lire ses lignes. */
+async function lireConfig(fs: LocalFs, chemin: string): Promise<BaseConfig> {
   const page = analyserPage(await fs.lireTexte(cheminDuFichierPage(chemin)));
   if (page.meta === null) {
     throw new VaultError('non_importee', "Cette page n'est pas encore importée.");
   }
-  return { config: lireConfigDeBase(page.enTete) ?? baseParDefaut, lignes: await lignesDe(fs, await lireEnfants(fs, chemin), 1) };
+  return lireConfigDeBase(page.enTete) ?? baseParDefaut;
 }
 
 /** Vérifie une configuration reçue : noms valides et différents, tri sur un champ qui existe. */
@@ -139,7 +144,7 @@ export async function changerConfigDeBase(contexte: VaultContext, chemin: string
  * forme du type du champ ; vide, la valeur se retire. Seul l'en-tête de la ligne change.
  */
 export async function changerValeurDeBase(contexte: VaultContext, base: string, ligne: string, champ: string, saisie: string): Promise<void> {
-  const { config } = await lireBase(contexte.fs, base);
+  const config = await lireConfig(contexte.fs, base);
   const definition = config.champs.find((candidat) => candidat.nom === champ);
   if (definition === undefined) {
     throw new VaultError('introuvable', `Le champ « ${champ} » n'existe plus.`);

@@ -5,82 +5,23 @@ import { api } from '../../lib/ipc';
 import { useStoredState } from '../../state/useStoredState';
 import { AiComparison, estModeDeComparaison } from '../ai/AiComparison';
 import type { ComparisonMode } from '../ai/AiComparison';
-import { versWav16k } from './audio-convert';
+import { traiter } from './memo-pipeline';
+import type { EtapeEnCours, Etat } from './memo-pipeline';
 import { dureesDesMemos, dureeTotale, libelleDeLaDuree, libelleDuRestant, restantDuMemo } from './memo-timing';
-import type { MemoDurations, MemoStep } from './memo-timing';
+import type { MemoDurations } from './memo-timing';
 
 const boutonSecondaire =
   'bg-texte/10 hover:bg-texte/20 focus-visible:bg-accent/40 inline-flex h-9 shrink-0 items-center gap-2 rounded-md px-4 text-sm font-medium outline-0 aria-disabled:opacity-60';
 const boutonPrincipal =
   'bg-accent text-fond hover:bg-accent/85 focus-visible:bg-accent/75 inline-flex h-9 shrink-0 items-center gap-2 rounded-md px-4 text-sm font-semibold outline-0 aria-disabled:opacity-60';
 
-type EtapeEnCours = MemoStep;
 const libellesDesEtapes: Record<EtapeEnCours, string> = {
   lecture: 'Lecture de l’audio',
   transcription: 'Transcription',
   'mise-en-forme': 'Mise en forme',
 };
 
-type Etat =
-  | {
-      genre: 'encours';
-      etape: EtapeEnCours;
-      transcription: number | null;
-      /** Début de l'étape, pour le temps restant. */
-      depuis: number;
-      /** Mise en forme estimée sur le texte réellement transcrit ; undefined avant la transcription. */
-      miseEnFormeMs?: number | null;
-    }
-  | {
-      genre: 'comparaison';
-      brut: string;
-      propre: string;
-      /** Durées : audio, transcription. */
-      duree: number;
-      transcription: number;
-      avertissements: string[];
-      /** La mise en forme n'a pas pu se faire : on propose le texte brut. */
-      sansMiseEnForme: string | null;
-    }
-  | { genre: 'erreur'; message: string };
-
 const secondes = (ms: number): string => (ms < 100 ? 'moins de 0,1 s' : `${(Math.round(ms / 100) / 10).toString().replace('.', ',')} s`);
-
-/** Le travail d'un mémo : audio converti, transcrit, mis en forme. */
-async function traiter(memo: MemoView, surEtape: (etape: EtapeEnCours, transcription: number | null, miseEnFormeMs?: number | null) => void): Promise<Etat> {
-  surEtape('lecture', null);
-  const octets = await api.lireMemo({ chemin: memo.chemin });
-  if (octets === null) {
-    return { genre: 'erreur', message: 'Ce mémo n’est plus là.' };
-  }
-  let converti;
-  try {
-    converti = await versWav16k(octets);
-  } catch {
-    // Un format que Chromium ne lit pas (AMR, WMA, AIFF…) : le ffmpeg livré avec Notes le décode.
-    const decode = await api.convertirMemo({ chemin: memo.chemin });
-    if (!decode.ok) {
-      return { genre: 'erreur', message: decode.message };
-    }
-    converti = decode;
-  }
-  surEtape('transcription', null);
-  const transcription = await api.transcrireMemo({ wav: converti.wav });
-  if (!transcription.ok) {
-    return { genre: 'erreur', message: transcription.message };
-  }
-  if (transcription.texte.trim() === '') {
-    return { genre: 'erreur', message: 'Rien n’a été entendu dans ce mémo.' };
-  }
-  // Le texte est là : la mise en forme s'estime maintenant sur sa vraie longueur.
-  surEtape('mise-en-forme', transcription.dureeMs, await api.estimerMiseEnFormeMemo({ caracteres: transcription.texte.trim().length }).catch(() => null));
-  const base = { genre: 'comparaison' as const, brut: transcription.texte, duree: converti.duree * 1000, transcription: transcription.dureeMs };
-  const mise = await api.lancerIa({ fonction: 'memo', markdown: transcription.texte, titre: memo.titre });
-  if (!mise.ok) {
-    return { ...base, propre: transcription.texte, avertissements: [], sansMiseEnForme: mise.message };
-  }
-  return { ...base, propre: mise.markdown, avertissements: mise.avertissements, sansMiseEnForme: null };
-}
 
 /** « environ 40 s restantes », et pour « Tout transcrire » le temps de toute la série. */
 function TempsRestant({ etat, durees, maintenant, suivants }: { etat: Extract<Etat, { genre: 'encours' }>; durees: MemoDurations[] | null; maintenant: number; suivants: number }) {
@@ -120,7 +61,8 @@ export function MemoReview({ file, surFermeture }: MemoReviewProps) {
   const [durees, definirDurees] = useState<MemoDurations[] | null>(null);
   const [maintenant, definirMaintenant] = useState(() => Date.now());
   const [mode, definirMode] = useStoredState<ComparisonMode>('notes.ia.comparaison', 'colonnes', estModeDeComparaison);
-  const [enregistrement, definirEnregistrement] = useState<string | null>(null);
+  const [envoi, definirEnvoi] = useState(false);
+  const [erreurDEnregistrement, definirErreurDEnregistrement] = useState<string | null>(null);
   const boutonAccepter = useRef<HTMLButtonElement>(null);
   const memo = file[rang];
 
@@ -130,7 +72,8 @@ export function MemoReview({ file, surFermeture }: MemoReviewProps) {
     }
     let actif = true;
     definirEtat({ genre: 'encours', etape: 'lecture', transcription: null, depuis: Date.now() });
-    definirEnregistrement(null);
+    definirEnvoi(false);
+    definirErreurDEnregistrement(null);
     definirDurees(null);
     // Estimé à chaque mémo : le serveur de transcription a pu s'arrêter pendant la relecture du précédent.
     void api
@@ -188,12 +131,14 @@ export function MemoReview({ file, surFermeture }: MemoReviewProps) {
   }
 
   const accepter = async (corps: string): Promise<void> => {
-    definirEnregistrement('…');
+    definirEnvoi(true);
+    definirErreurDEnregistrement(null);
     const resultat = await api.accepterMemo({ chemin: memo.chemin, corps });
     if (resultat.ok) {
       suivant();
     } else {
-      definirEnregistrement(resultat.message);
+      definirEnvoi(false);
+      definirErreurDEnregistrement(resultat.message);
     }
   };
 
@@ -290,9 +235,9 @@ export function MemoReview({ file, surFermeture }: MemoReviewProps) {
                 {secondes(etat.duree)} d’audio, transcrites en {secondes(etat.transcription)}.
               </p>
             )}
-            {enregistrement !== null && enregistrement !== '…' && (
+            {erreurDEnregistrement !== null && (
               <p role="alert" className="text-erreur">
-                {enregistrement}
+                {erreurDEnregistrement}
               </p>
             )}
           </div>
@@ -305,8 +250,8 @@ export function MemoReview({ file, surFermeture }: MemoReviewProps) {
               <button
                 ref={boutonAccepter}
                 type="button"
-                aria-disabled={enregistrement === '…'}
-                onClick={() => enregistrement !== '…' && void accepter(etat.propre)}
+                aria-disabled={envoi}
+                onClick={() => !envoi && void accepter(etat.propre)}
                 className={boutonPrincipal}
               >
                 <Check className="size-4" aria-hidden="true" />

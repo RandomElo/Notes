@@ -38,6 +38,7 @@ export const canaux = {
   lireConflit: 'vault:lire-conflit',
   resoudreConflit: 'vault:resoudre-conflit',
   ecarterConflitDOrdre: 'vault:ecarter-conflit-ordre',
+  prendreConflitDOrdre: 'vault:prendre-conflit-ordre',
   lireConflitDOrdre: 'vault:lire-conflit-ordre',
   lireTheme: 'theme:lire',
   creerTheme: 'theme:creer',
@@ -54,6 +55,10 @@ export const canaux = {
   prendrePageDemandee: 'lancement:prendre-page',
   ouvrirBarreDeRecherche: 'lancement:barre-de-recherche',
   signalerErreur: 'journal:signaler-erreur',
+  capturerPourRapport: 'rapport:capturer',
+  abandonnerRapport: 'rapport:abandonner',
+  ecrireRapport: 'rapport:ecrire',
+  montrerRapport: 'rapport:montrer',
   choisirArchivesNotion: 'notion:choisir',
   analyserNotion: 'notion:analyser',
   importerNotion: 'notion:importer',
@@ -441,6 +446,8 @@ export interface NotesApi {
   resoudreConflit(demande: { sauvegarde: string } & SaveRequest): Promise<PageSaveResult>;
   /** Écarte la sauvegarde d'un ordre de sous-pages en conflit (`.order.conflit-[date]`) : l'ordre actuel reste. */
   ecarterConflitDOrdre(demande: { sauvegarde: string }): Promise<TrashActionResult>;
+  /** Prend l'ordre mis de côté à la place de l'ordre actuel, puis écarte la sauvegarde. */
+  prendreConflitDOrdre(demande: { sauvegarde: string }): Promise<TrashActionResult>;
   /** Les deux ordres d'une sauvegarde d'ordre en conflit, comparés, avec les titres des pages. Ne modifie rien. */
   lireConflitDOrdre(demande: { sauvegarde: string }): Promise<({ ok: true } & OrderConflict) | VaultFailure>;
   /** Lit le fichier de thème. Ne modifie rien. */
@@ -478,6 +485,15 @@ export interface NotesApi {
   surPageDemandee(ecouteur: () => void): () => void;
   /** Note une erreur de l'affichage dans le journal des erreurs du profil (`erreurs.log`). */
   signalerErreur(erreur: RendererError): Promise<void>;
+
+  /** Rapport de problème : capture de la fenêtre au début (`debut`) ou à la fin (`fin`) d'un enregistrement. */
+  capturerPourRapport(demande: { moment: 'debut' | 'fin' }): Promise<void>;
+  /** Oublie les captures d'un enregistrement abandonné. */
+  abandonnerRapport(): Promise<void>;
+  /** Écrit le rapport (texte, captures, page jointe) dans le profil et rend son dossier. */
+  ecrireRapport(rapport: ReportToWrite): Promise<{ ok: true; dossier: string } | { ok: false; message: string }>;
+  /** Montre dans le gestionnaire de fichiers le dernier rapport écrit depuis le lancement, et rien d'autre. */
+  montrerRapport(): Promise<boolean>;
 
   /** Sélecteur de fichiers pour les archives `.zip` d'un export Notion. Aucune si l'utilisateur annule. */
   choisirArchivesNotion(): Promise<string[]>;
@@ -604,6 +620,16 @@ export interface NotesApi {
   installerModeleWhisper(): Promise<WhisperState>;
   annulerInstallationWhisper(): Promise<void>;
   surEtatWhisper(ecouteur: (etat: WhisperState) => void): () => void;
+}
+
+/** Un rapport de problème envoyé par l'affichage (docs/spec/rapport.md). */
+export interface ReportToWrite {
+  description: string;
+  evenements: string;
+  debut: number;
+  fin: number;
+  contexte: Record<string, string>;
+  page: { chemin: string; corps: string } | null;
 }
 
 /** Erreur de l'affichage envoyée au journal des erreurs : rien d'autre que le message et la pile. */

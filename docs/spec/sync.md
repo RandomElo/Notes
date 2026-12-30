@@ -6,19 +6,24 @@ Le vault local est la source de travail. Client SMB intégré, pas de montage sy
 |---|---|---|
 | Copie locale | Vault complet | Cache des pages (texte complet, assets à la demande) |
 | Sens | Bidirectionnel | Descendant, plus écriture directe à chaque modification |
-| Déclenchement | Toutes les 5 s, une seconde après chaque modification du dossier des notes, au démarrage, à la fermeture | À l'ouverture, au retour au premier plan, au tirer pour rafraîchir, toutes les 30 s au premier plan |
+| Déclenchement | Toutes les 5 s (espacées si le NAS est lent), une seconde après chaque modification du dossier des notes, au démarrage, à la fermeture | À l'ouverture, au retour au premier plan, au tirer pour rafraîchir, toutes les 30 s au premier plan |
 | Édition hors ligne | Oui, poussée au cycle suivant | Non |
 
 ## Cycle
 
 Lister l'état distant, comparer à l'index local (chemin, mtime, hash), calculer le delta (push, pull, suppression), transférer, mettre à jour l'index, rafraîchir l'UI. Cycle sauté si rien n'a changé.
 
+Sur le desktop, quand relever le NAS est lent (par Tailscale, par exemple), le cycle périodique suivant attend cinq fois la durée de ce relevé, compté depuis le début du cycle, 30 s au plus : bien moins que les 90 s de vie d'un verrou, entretenu à chaque cycle. Tant que le PC tient un verrou, les cycles ne sont pas espacés, pour qu'il soit rendu à temps. Les cycles demandés (modification du dossier des notes, page quittée, retour du réseau, bouton « Synchroniser », fermeture) n'attendent pas.
+
+Sur Android, un fichier déjà dans le cache s'affiche sans attendre la fin de la sync en cours ; un fichier absent est téléchargé après elle.
+
 Règles précises :
 
 - L'index retient, pour chaque fichier, sa date et sa taille des deux côtés au dernier passage, et l'empreinte SHA-256 du contenu. Un fichier n'a changé d'un côté que si sa date ou sa taille diffère ; si seul l'horodatage a bougé (contenu identique), rien n'est transféré.
 - Modifié d'un seul côté : il part de l'autre. Supprimé d'un côté et inchangé de l'autre : supprimé de l'autre. Supprimé d'un côté mais modifié de l'autre : la version modifiée revient. Modifié des deux côtés : les contenus sont comparés, et s'ils diffèrent, c'est un conflit (filet de sécurité ci-dessous).
 - Juste avant chaque transfert ou suppression, le fichier est revérifié des deux côtés : s'il a bougé depuis le relevé (frappe en cours), il est laissé au cycle suivant.
-- Garde-fou : si un des deux côtés n'a plus aucun fichier alors que l'index en connaît (disque démonté, dossier du NAS vidé, mauvais réglage), l'index est ignoré et les deux côtés sont fusionnés sans rien supprimer.
+- Garde-fou : si un des deux côtés n'a plus aucun fichier alors que l'index en connaît (disque démonté, dossier du NAS vidé, mauvais réglage), l'index est ignoré et les deux côtés sont fusionnés sans rien supprimer. Il ne joue pas quand tous les fichiers connus (hors `.order`) sont dans la corbeille, du poste ou du NAS : le dossier a été vidé par elle, les suppressions se font.
+- Suppressions en masse : si un cycle devait supprimer plus de la moitié des fichiers connus de l'index, et au moins 10, parce qu'ils manquent d'un côté, il ne supprime rien (ni fichier ni dossier, d'aucun côté). Les autres transferts se font, et le détail de la sync le dit. Ne comptent pas les fichiers dont le contenu existe encore ailleurs du même côté (déplacement, renommage) ni ceux qui sont dans la corbeille, du poste ou du NAS. L'index les garde : l'arrêt dure tant que les fichiers ne sont pas recopiés depuis l'autre côté, ou supprimés aussi de l'autre côté à la main. Le cache du téléphone n'est pas concerné.
 - Le NAS ne distingue pas les majuscules des minuscules. Un changement de casse (« courses » devenu « Courses ») est appliqué par un renommage, jamais par une suppression suivie d'un envoi. Deux noms qui ne diffèrent que par la casse sont laissés de côté et signalés.
 - Ne sont jamais transportés : les verrous `.lock`, les fichiers temporaires d'une écriture en cours (`.nom.xxxx.tmp`), la corbeille `.trash/` du NAS, et les fichiers du poste dont le nom serait refusé par SMB (signalés dans le détail de la sync).
 - Toute écriture sur le NAS passe par un fichier temporaire du même dossier, renommé ensuite : l'autre appareil ne lit jamais un fichier à moitié écrit.
@@ -37,7 +42,11 @@ Fichier `.lock` (holder, pid, heartbeat) dans le dossier de la page sur le NAS. 
 
 Le `.lock` est un petit JSON : identifiant de l'appareil (tiré au hasard à l'installation et gardé dans les réglages locaux), nom de la machine, pid, heartbeat en date ISO. Un verrou illisible compte comme périmé. Le heartbeat est rafraîchi à chaque cycle.
 
-Le desktop ne garde le verrou que pendant l'édition active : posé à la première frappe, relâché une fois la page poussée sur le NAS, dès qu'on quitte la page ou après 10 s sans frappe. Quitter la page lance un cycle tout de suite. L'autre appareil le voit à son cycle suivant, 10 s au plus. Sans cette règle, une liste de courses laissée ouverte dans un onglet à la maison resterait verrouillée et le téléphone ne pourrait rien cocher. Une page ouverte mais inactive est rechargée si le cycle détecte une version distante plus récente.
+Après avoir posé son verrou, un appareil le relit aussitôt puis une seconde fois une demi-seconde plus tard : si un autre l'a écrit entre-temps, il renonce. La seconde lecture couvre deux appareils qui posent en même temps et reliraient chacun le leur.
+
+La sync du desktop n'envoie ni ne supprime sur le NAS `page.md` ou `.order` dans un dossier dont le verrou est tenu par un autre appareil vivant : le fichier attend un cycle suivant.
+
+Le desktop ne garde le verrou que pendant l'édition active : posé à la première frappe, relâché une fois la page poussée sur le NAS, dès qu'on quitte la page ou après 10 s sans frappe. La frappe est signalée toutes les 3 s au plus, pour que le verrou reste tant qu'on écrit. Quitter la page lance un cycle tout de suite. L'autre appareil le voit à son cycle suivant, 10 s au plus. Tant que le verrou est tenu, les cycles ne sont pas espacés, même avec un NAS lent. Sans cette règle, une liste de courses laissée ouverte dans un onglet à la maison resterait verrouillée et le téléphone ne pourrait rien cocher. Une page ouverte mais inactive est rechargée si le cycle détecte une version distante plus récente.
 
 ## Écriture depuis Android
 
@@ -48,7 +57,7 @@ Le téléphone n'écrit jamais dans son cache en attendant mieux. Chaque modific
 3. Poser le verrou, relire `page.md` sur le NAS, appliquer l'opération sur cette version fraîche.
 4. Écrire sur le NAS, mettre à jour le cache, retirer le verrou.
 
-Pour une retouche de texte, le verrou est tenu avec heartbeat le temps de la saisie. Conséquence voulue : le téléphone ne peut pas créer de conflit, puisqu'il n'a jamais de modification en attente.
+Pour une retouche de texte, le verrou est tenu avec heartbeat le temps de la saisie. Une modification du corps d'une page est gardée dans un journal de secours tant que le NAS ne l'a pas ([android](android.md)). Rejouée sur une page changée entre-temps, elle devient une version `page.conflit-[date].md` à côté de la page, qui reste intacte : le seul conflit que le téléphone peut créer.
 
 ## Filet de sécurité
 
@@ -56,18 +65,18 @@ En cas de divergence détectée, la version distante est sauvegardée en `page.c
 
 Sur le desktop, l'enregistrement d'une page et les écritures de la sync dans le dossier des notes passent par une même file d'attente : la sync vérifie que le fichier n'a pas bougé depuis son relevé et l'écrit sans qu'un enregistrement puisse tomber entre les deux. Une page qui passe en lecture seule (verrou forcé par l'autre appareil) enregistre d'abord sa dernière frappe.
 
-La sauvegarde est posée à côté du fichier sur le poste, puis la version du poste part sur le NAS, sauvegarde comprise : au cycle suivant, l'autre appareil a les deux versions. La même règle vaut pour tout fichier synchronisé (`.order.conflit-[date]`, `theme.conflit-[date].toml`). Les sauvegardes présentes dans le dossier des notes sont listées dans le détail de la sync, avec un bouton qui les montre dans le gestionnaire de fichiers. Une sauvegarde de l'ordre des sous-pages (`.order.conflit-[date]`, la liste des identifiants des sous-pages d'un dossier) a deux boutons : « Différence » montre côte à côte l'ordre actuel et la version mise de côté, avec le titre des pages, en jaune une page qui n'est que d'un côté (ou qui n'existe plus), en bleu une page qui a changé de rang ; « Garder l'ordre actuel » écarte la sauvegarde, une sous-page absente de l'ordre s'affichant de toute façon à la fin.
+La sauvegarde est posée à côté du fichier sur le poste, puis la version du poste part sur le NAS, sauvegarde comprise : au cycle suivant, l'autre appareil a les deux versions. La même règle vaut pour tout fichier synchronisé (`.order.conflit-[date]`, `theme.conflit-[date].toml`). Quand un conflit reste à régler, un clic sur l'indicateur de la barre de statut ouvre directement la fenêtre des conflits : une fenêtre centrée qui liste les sauvegardes présentes dans le dossier des notes (la page ou le dossier concerné, la date de l'autre version). Une version de page s'y résout (ci-dessous) ; une sauvegarde de l'ordre des sous-pages (`.order.conflit-[date]`, la liste des identifiants des sous-pages d'un dossier) montre côte à côte l'ordre actuel et l'autre version, avec le titre des pages, en jaune une page qui n'est que d'un côté (ou qui n'existe plus), en bleu une page qui a changé de rang, et un bouton « Garder cet ordre » sous chacun. Garder l'ordre actuel écarte la sauvegarde ; garder l'autre version l'écrit comme ordre du dossier, sans les pages qui n'existent plus, puis écarte la sauvegarde. Une sous-page absente de l'ordre gardé s'affiche de toute façon à la fin. On garde l'un des deux ordres tel quel, sans en composer un troisième. Une autre sauvegarde (`theme.conflit-[date].toml`) a un bouton qui la montre dans le gestionnaire de fichiers. Une version réglée sort de la liste ; la fenêtre se ferme quand il n'en reste plus, ou par Échap.
 
 ## Résolution d'un conflit
 
-Une page qui a une version mise de côté l'annonce par un bandeau en tête de page. Son bouton « Résoudre », comme celui du détail de la sync, ouvre l'écran de résolution à la place de la page. La page (A) et la version mise de côté (B) y sont comparées bloc par bloc, dans la typographie de la page :
+Une page qui a une version mise de côté l'annonce par un bandeau en tête de page. Son bouton « Résoudre » ouvre directement cette version dans la fenêtre des conflits, qui s'agrandit presque à la taille de l'application. La page (A) et la version mise de côté (B) y sont comparées bloc par bloc, dans la typographie de la page :
 
 - bloc identique : affiché tel quel ;
 - bloc présent d'un seul côté : « Garder » ou « Retirer » ;
 - bloc entièrement différent : « Garder A », « Garder B » ou « Les deux », B placé après A ;
 - paragraphe ou titre dont seul un passage diffère : les deux passages dans le texte, B après A, chacun avec une poignée pour le placer entre deux autres mots et un × pour le retirer. Les passages vont d'une ponctuation à l'autre (« 18 km, » face à « 20 km, »), au mot près s'il n'y en a pas.
 
-Chaque version de bloc a aussi une poignée pour la poser ailleurs dans la page (glisser, ou `Ctrl+Shift+↑/↓`). La version restée en place est alors gardée d'office, sauf si elle avait été écartée. « Tout A » et « Tout B » règlent tout d'un côté, « Aperçu » montre la page qui sortira. « Valider » reste grisé tant qu'une différence n'est pas réglée. Il prend le verrou de la page (refusé si un autre appareil l'édite), enregistre la page, puis supprime la version mise de côté ; si la page a changé entre-temps, sa version du disque est gardée à son tour. « Retour » revient à la page sans rien changer. Pris en entier d'un côté, le résultat est ce fichier à l'octet près ; sinon chaque bloc garde son Markdown d'origine, séparé du suivant par une ligne vide.
+Chaque version de bloc a aussi une poignée pour la poser ailleurs dans la page (glisser, ou `Ctrl+Shift+↑/↓`). La version restée en place est alors gardée d'office, sauf si elle avait été écartée. Contre la barre de défilement, une bande porte un repère par différence, à sa hauteur dans la page : jaune tant qu'elle est à régler, vert une fois réglée ; un clic sur un repère y amène. « Suivante » va à la prochaine différence à régler. « Tout A » et « Tout B » règlent tout d'un côté, « Aperçu » montre la page qui sortira. « Valider » reste grisé tant qu'une différence n'est pas réglée. Il prend le verrou de la page (refusé si un autre appareil l'édite), enregistre la page, puis supprime la version mise de côté ; si la page a changé entre-temps, sa version du disque est gardée à son tour. « Retour » (ou Échap) revient sans enregistrer la page : à la page si la version a été ouverte depuis son bandeau, sinon à la liste. Les choix faits sont gardés et rouvrir la même version les reprend, tant que ni la page ni l'autre version n'ont changé ; ils sont oubliés à « Valider » ou quand la version n'est plus dans le dossier des notes. Pris en entier d'un côté, le résultat est ce fichier à l'octet près ; sinon chaque bloc garde son Markdown d'origine, séparé du suivant par une ligne vide.
 
 ## Hors ligne
 

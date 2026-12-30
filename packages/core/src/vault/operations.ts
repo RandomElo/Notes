@@ -2,6 +2,7 @@ import { dossierParent, estDansDossier, joindreChemins, nomDeBase } from '../fs/
 import type { LocalFs } from '../fs/local-fs';
 import { genererId } from '../page/id';
 import { longueurMaxTitre, nomDeDossier, nomLibre, verifierTitre } from '../page/naming';
+import { clesEnTete } from '../page/front-matter';
 import { analyserPage, cheminDuFichierPage, modifierMetaDansTexte, texteDePageNeuve } from '../page/page-file';
 import { fichierPage } from '../page/types';
 import type { PageMeta } from '../page/types';
@@ -195,17 +196,21 @@ export async function deplacerPages(
   return deplacees;
 }
 
+/** Clés de l'en-tête que `texteDePageNeuve` écrit. */
+const clesDUnePageNeuve: ReadonlySet<string> = new Set(['id', 'title', 'created', 'updated']);
+
 /**
  * Supprime une page qui vient d'être créée et n'a servi à rien : ni contenu, ni sous-page, ni
- * autre fichier dans son dossier, sans passer par la corbeille : il n'y a rien à garder.
+ * autre fichier dans son dossier, ni réglage ou valeur dans son en-tête, sans passer par la corbeille : il n'y a rien à garder.
  * Toute page qui contient quelque chose est refusée, rien n'est écrit.
  */
 export async function supprimerPageVide(contexte: VaultContext, chemin: string): Promise<PageLocation> {
   const { fs } = contexte;
   const { texte, meta } = await chargerPage(fs, chemin);
-  // Les fichiers cachés (ordre des sous-pages, sans sous-page) ne comptent pas.
-  const autres = (await fs.lister(chemin)).filter((entree) => entree.nom !== fichierPage && !entree.nom.startsWith('.'));
-  if (analyserPage(texte).corps.trim() !== '' || autres.length > 0) {
+  // Seul l'ordre des sous-pages, sans sous-page, ne compte pas.
+  const autres = (await fs.lister(chemin)).filter((entree) => entree.nom !== fichierPage && entree.nom !== fichierOrdre);
+  const { enTete, corps } = analyserPage(texte);
+  if (corps.trim() !== '' || autres.length > 0 || clesEnTete(enTete).some((cle) => !clesDUnePageNeuve.has(cle))) {
     throw new VaultError('page_non_vide', "Cette page n'est pas vide : elle n'est pas supprimée.");
   }
 

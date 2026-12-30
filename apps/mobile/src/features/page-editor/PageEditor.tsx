@@ -10,6 +10,7 @@ import type { MouseEvent } from 'react';
 import { useNotes } from '../../state/NotesContext';
 import { tacheDeLaCase } from './task-checkbox';
 import { CalloutSheet } from './CalloutSheet';
+import { ReglesDeBlocs } from './block-rules';
 import { EditorToolbar } from './EditorToolbar';
 import { MarkdownSheet } from './MarkdownSheet';
 
@@ -20,8 +21,8 @@ interface PageEditorProps {
   corps: string;
   /** Faux sans NAS : la page se lit, rien ne s'écrit. */
   modifiable: boolean;
-  /** Le nouveau corps, à afficher et à écrire sur le NAS. */
-  remplacer: (nouveau: string) => boolean;
+  /** Le nouveau corps, à afficher et à écrire sur le NAS. `vu` : le corps sur lequel il a été tapé, si l'écran en a changé depuis. */
+  remplacer: (nouveau: string, vu?: string) => boolean;
   resoudreImage: ImageViewOptions['resoudre'];
   absenceImage: ImageViewOptions['absence'];
   mentions: MentionViewOptions;
@@ -61,6 +62,7 @@ export function PageEditor({ page, corps, modifiable, remplacer, resoudreImage, 
         { favicon: (href) => options.current.sites.favicon?.(href) ?? null },
       ),
       Placeholder.configure({ placeholder: 'Écrire…' }),
+      ReglesDeBlocs,
       TableauDeBaseCache.configure({ actif: baseDeDonnees }),
     ];
     // Créé une fois par page : une page qui devient une base est rouverte.
@@ -166,11 +168,23 @@ export function PageEditor({ page, corps, modifiable, remplacer, resoudreImage, 
     if (editeur === null || corps === dernier.current) {
       return;
     }
+    // Une frappe pas encore partie serait effacée : elle part d'abord, avec le corps sur lequel elle a été tapée.
+    // La page du NAS ayant changé, elle sera mise à côté en conflit, et l'éditeur reprendra alors la version du NAS.
+    if (minuterie.current !== null) {
+      clearTimeout(minuterie.current);
+      minuterie.current = null;
+      const vu = dernier.current;
+      const tape = ecrireMarkdown(editeur.state.doc, source.current);
+      if (tape !== vu && remplacer(tape, vu)) {
+        dernier.current = tape;
+        return;
+      }
+    }
     const lu = lireMarkdown(corps);
     source.current = lu.source;
     dernier.current = corps;
     editeur.commands.setContent(lu.document.toJSON(), { emitUpdate: false });
-  }, [editeur, corps]);
+  }, [editeur, corps, remplacer]);
 
   // Une image arrivée du NAS après la création de l'éditeur : ses vues se redessinent, sans rien changer à la page.
   useEffect(() => {

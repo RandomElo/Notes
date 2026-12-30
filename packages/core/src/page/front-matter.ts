@@ -74,6 +74,11 @@ function lireChampsTexte(enTete: string): Record<string, unknown> | null {
   }
 }
 
+/** Noms des clés d'un front-matter, inconnues comprises. */
+export function clesEnTete(enTete: string | null): string[] {
+  return Object.keys((enTete === null ? null : lireChampsTexte(enTete)) ?? {});
+}
+
 /** Lit les métadonnées. null si le YAML est illisible ou s'il lui manque un identifiant ou un titre valides. */
 export function lireMeta(enTete: string | null): PageMeta | null {
   if (enTete === null) {

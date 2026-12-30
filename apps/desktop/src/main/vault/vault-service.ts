@@ -15,6 +15,8 @@ import type { SettingsStore } from '../settings/settings-store';
  */
 export class VaultService {
   private dossier: string | null = null;
+  /** Un seul accès par dossier ouvert : core y rattache les en-têtes déjà lus. */
+  private fs: NodeLocalFs | null = null;
   private arreterSurveillance: (() => void) | null = null;
   private readonly ecouteursDeDossier = new Set<() => void>();
 
@@ -59,16 +61,16 @@ export class VaultService {
 
   /** Accès au vault ouvert, null si aucun dossier n'est choisi. */
   fsOuNull(): LocalFs | null {
-    return this.dossier === null ? null : new NodeLocalFs(this.dossier);
+    return this.fs;
   }
 
   /** Contexte pour les opérations de core. Échoue si aucun vault n'est ouvert. */
   contexte(): VaultContext {
-    if (this.dossier === null) {
+    if (this.fs === null) {
       throw new VaultError('introuvable', "Aucun dossier de vault n'est choisi.");
     }
     return {
-      fs: new NodeLocalFs(this.dossier),
+      fs: this.fs,
       maintenant: () => Date.now(),
       octetsAleatoires: (taille) => new Uint8Array(randomBytes(taille)),
     };
@@ -82,6 +84,7 @@ export class VaultService {
   private ouvrir(dossier: string): void {
     this.arreter();
     this.dossier = dossier;
+    this.fs = new NodeLocalFs(dossier);
     this.arreterSurveillance = surveillerVault(dossier, this.surModification);
   }
 }

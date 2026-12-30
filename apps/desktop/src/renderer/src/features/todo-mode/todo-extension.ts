@@ -278,9 +278,28 @@ function copiesTerminees(vue: EditorView, sousTaches: DoneSubtask[]): HTMLElemen
   const conteneur = document.createElement('li');
   conteneur.className = 'copies-terminees';
   conteneur.contentEditable = 'false';
-  const lignes = sousTaches.map(({ position, parents }) =>
-    parents.reduceRight<HTMLElement>((dedans, parent) => tacheEnCopie(vue, parent, listeEnCopie(dedans)), brancheEnCopie(vue, position)),
-  );
+  /** Des sous-tâches voisines de mêmes parents partagent un seul rappel de ces parents. */
+  const copiesDe = (groupe: DoneSubtask[], niveau: number): HTMLElement[] => {
+    const sortie: HTMLElement[] = [];
+    let i = 0;
+    while (i < groupe.length) {
+      const { position, parents } = groupe[i]!;
+      if (parents.length === niveau) {
+        sortie.push(brancheEnCopie(vue, position));
+        i += 1;
+        continue;
+      }
+      const parent = parents[niveau]!;
+      let fin = i;
+      while (fin < groupe.length && groupe[fin]!.parents.length > niveau && groupe[fin]!.parents[niveau] === parent) {
+        fin += 1;
+      }
+      sortie.push(tacheEnCopie(vue, parent, listeEnCopie(...copiesDe(groupe.slice(i, fin), niveau + 1))));
+      i = fin;
+    }
+    return sortie;
+  };
+  const lignes = copiesDe(sousTaches, 0);
   conteneur.append(listeEnCopie(...lignes));
   return conteneur;
 }

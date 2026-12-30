@@ -60,6 +60,13 @@ export function versCodeErreur(code: unknown): RemoteFsErrorCode {
   return typeof code === 'string' && codesConnus.has(code) ? (code as RemoteFsErrorCode) : 'interne';
 }
 
+/** Vrai pour une erreur après laquelle la session ne sert plus : le NAS ne répond plus ou la refuse. */
+export function estErreurDeSession(erreur: unknown): boolean {
+  return erreur instanceof RemoteFsError && codesDeSession.has(erreur.code);
+}
+
+const codesDeSession: ReadonlySet<RemoteFsErrorCode> = new Set<RemoteFsErrorCode>(['injoignable', 'identifiants_refuses', 'partage_introuvable', 'chiffrement_absent', 'non_connecte']);
+
 export class RemoteFsError extends Error {
   readonly code: RemoteFsErrorCode;
 

@@ -1,5 +1,6 @@
-import { ecrireMarkdown, sectionTerminee, sousTachesTerminees, texteDeLItem } from '@notes/document';
+import { ajouterItemApres, ajouterTache, ecrireMarkdown, modifierTexteDItem, sectionTerminee, sousTachesTerminees, supprimerItem, texteDeLItem } from '@notes/document';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import type { Transform } from '@tiptap/pm/transform';
 
 /** Une tâche telle que la montre la liste façon Keep (docs/spec/liste-de-taches.md, docs/spec/android.md). */
 export interface LigneDeTache {
@@ -51,6 +52,8 @@ export function lignesDeTaches(document: ProseMirrorNode): ContenuDeListe {
   const lignes: LigneDeTache[] = [];
   // Lignes des sous-tâches cochées (rappel des parents compris), rangées à part puis placées en tête de « Terminé ».
   const enTete: LigneDeTache[] = [];
+  // Parents de la dernière sous-tâche rangée : des sous-tâches voisines de mêmes parents ne répètent pas leur rappel.
+  let parentsPrecedents: number[] = [];
   const horsListe: ProseMirrorNode[] = [];
 
   const ligneDe = (position: number, profondeur: number, rang: number, liste: number): LigneDeTache => {
@@ -75,7 +78,16 @@ export function lignesDeTaches(document: ProseMirrorNode): ContenuDeListe {
     liste.forEach((item, _decalage, rang) => {
       const deplacee = deplacees.get(position);
       if (deplacee !== undefined) {
-        deplacee.parents.forEach((parent, niveau) => enTete.push(ligneDe(parent, niveau, rang, debut)));
+        let commun = 0;
+        while (commun < parentsPrecedents.length && commun < deplacee.parents.length && parentsPrecedents[commun] === deplacee.parents[commun]) {
+          commun += 1;
+        }
+        deplacee.parents.forEach((parent, niveau) => {
+          if (niveau >= commun) {
+            enTete.push(ligneDe(parent, niveau, rang, debut));
+          }
+        });
+        parentsPrecedents = deplacee.parents;
         const branche: LigneDeTache[] = [];
         parcourirItem(item, position, rang, debut, deplacee.parents.length, true, branche);
         branche[0]!.termine = true;
@@ -128,4 +140,74 @@ export function lignesDeTaches(document: ProseMirrorNode): ContenuDeListe {
   const premierTermine = lignes.findIndex((ligne) => ligne.termine);
   lignes.splice(premierTermine === -1 ? lignes.length : premierTermine, 0, ...enTete);
   return { lignes, horsListe: markdownDe(document, horsListe) };
+}
+
+/** Une tâche désignée par son texte (Markdown de ligne) ; son rang départage les textes identiques. */
+export interface Repere {
+  index: number;
+  texte: string;
+}
+
+/** La saisie d'une tâche existante : sa tâche, ce que le champ tenait du fichier, et ce qu'il contient. */
+export interface Saisie {
+  origine: Repere;
+  depart: string;
+  texte: string;
+}
+
+/** Rang de la tâche du repère, la plus proche de son rang d'origine ; -1 si elle n'existe plus. Les rappels ne comptent pas. */
+export function trouverLigne(lignes: LigneDeTache[], repere: Repere): number {
+  let trouve = -1;
+  lignes.forEach((ligne, index) => {
+    if (!ligne.copie && ligne.texte === repere.texte && (trouve === -1 || Math.abs(index - repere.index) < Math.abs(trouve - repere.index))) {
+      trouve = index;
+    }
+  });
+  return trouve;
+}
+
+/** Ajoute une tâche après celle du repère, ou en tête sans repère (ou s'il a disparu). Rend le repère de la tâche ajoutée. */
+export function insererTache(tr: Transform, apres: Repere | null, texte: string): Repere | null {
+  const avant = lignesDeTaches(tr.doc).lignes;
+  const precedente = apres === null ? undefined : avant[trouverLigne(avant, apres)];
+  const ajoutee = precedente === undefined ? ajouterTache(tr, texte) : ajouterItemApres(tr, precedente.position, texte, 0);
+  if (ajoutee === null) {
+    return null;
+  }
+  // La tâche ajoutée est la dernière à commencer avant la position rendue.
+  let trouvee: Repere | null = null;
+  let debut = -1;
+  lignesDeTaches(tr.doc).lignes.forEach((ligne, index) => {
+    if (!ligne.copie && ligne.position <= ajoutee && ligne.position > debut) {
+      debut = ligne.position;
+      trouvee = { index, texte: ligne.texte };
+    }
+  });
+  return trouvee;
+}
+
+/**
+ * Écrit la saisie d'une tâche, retrouvée par son texte : jamais par son seul rang, la liste a pu
+ * changer. Rien de tapé, rien d'écrit. Tâche disparue, le texte tapé devient une nouvelle tâche.
+ * Rend le repère de la tâche, ou null si elle n'existe pas (ou plus).
+ */
+export function ecrireTache(tr: Transform, saisie: Saisie): Repere | null {
+  const lignes = lignesDeTaches(tr.doc).lignes;
+  const index = trouverLigne(lignes, saisie.origine);
+  const ligne = lignes[index];
+  const inchangee = saisie.texte === saisie.depart;
+  const videe = saisie.texte.trim() === '';
+  if (ligne === undefined) {
+    return inchangee || videe ? null : insererTache(tr, null, saisie.texte);
+  }
+  if (!inchangee) {
+    if (videe) {
+      supprimerItem(tr, ligne.position);
+      return null;
+    }
+    if (saisie.texte.trim() !== ligne.texte.trim()) {
+      modifierTexteDItem(tr, ligne.position, saisie.texte);
+    }
+  }
+  return { index, texte: lignesDeTaches(tr.doc).lignes[index]?.texte ?? ligne.texte };
 }

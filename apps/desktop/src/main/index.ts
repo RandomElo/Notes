@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
-import { writeFile } from 'node:fs/promises';
+import { arch, cpus, freemem, homedir, release, totalmem } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { extensionsDImage } from '@notes/core';
@@ -25,6 +25,8 @@ import { creerHandlersDepotMarkdown } from './ipc/markdown-drop';
 import { creerHandlersNotion } from './ipc/notion';
 import { creerHandlersSync } from './ipc/sync';
 import { creerHandlersFenetre } from './ipc/window';
+import { capturerLaConsole, consoleDepuis } from './report/main-console';
+import { creerServiceDeRapport } from './report/report-service';
 import { chiffreSafeStorage } from './secrets/safe-storage-cipher';
 import { SecretStore } from './secrets/secret-store';
 import { durcirContenu, durcirSession } from './security/window-security';
@@ -68,6 +70,31 @@ function cheminCompagnon(): string {
 }
 
 let fenetre: BrowserWindow | null = null;
+
+// La console du processus principal est gardée en mémoire pour le rapport de problème.
+capturerLaConsole();
+
+/** Le service du rapport de problème (docs/spec/rapport.md) : captures de la fenêtre, puis dossier du rapport dans le profil. */
+function serviceDeRapport() {
+  const donnees = app.getPath('userData');
+  return creerServiceDeRapport({
+    dossier: join(donnees, 'rapports'),
+    capturer: async () => (fenetre === null ? null : (await fenetre.webContents.capturePage()).toPNG()),
+    environnement: () => {
+      const taille = fenetre?.getBounds();
+      return {
+        'version de Notes': app.getVersion(),
+        système: `${process.platform} ${release()} (${arch()})`,
+        'Electron / Chrome / Node': `${process.versions.electron} / ${process.versions.chrome} / ${process.versions.node}`,
+        processeur: `${cpus().length} cœurs`,
+        mémoire: `${Math.round(freemem() / 1024 ** 3)} Go libres sur ${Math.round(totalmem() / 1024 ** 3)} Go`,
+        fenêtre: taille === undefined ? 'fermée' : `${taille.width} × ${taille.height}${fenetre?.isMaximized() === true ? ' (agrandie)' : ''}`,
+      };
+    },
+    lireErreurs: () => readFile(join(donnees, 'erreurs.log'), 'utf8'),
+    consoleDepuis,
+  });
+}
 
 /** Journal des erreurs du profil (docs/spec/architecture.md, « Journal des erreurs »), ouvert au démarrage. */
 let journal = new ErrorLog('/dev/null', app.getVersion());
@@ -275,6 +302,66 @@ if (app.isPackaged) {
 // Relancée après une mise à jour : l'ancienne instance doit être finie avant de prendre sa place.
 void attendreLaFinDeLAncienne(process.env).then(demarrer);
 
+interface DependancesDeLaSync {
+  reglages: SettingsStore;
+  enSerie: ReturnType<typeof creerFileDAttente>['enSerie'];
+  secrets: SecretStore;
+  vault: VaultService;
+  lancerCompagnon: ReturnType<typeof lanceurDeBinaire>;
+  donnees: string;
+}
+
+function creerSync({ reglages, enSerie, secrets, vault, lancerCompagnon, donnees }: DependancesDeLaSync): SyncScheduler {
+  return new SyncScheduler({
+    reglages,
+    enSerie,
+    lireMotDePasse: () => secrets.lire(cleMotDePasse),
+    localFs: () => vault.fsOuNull(),
+    creerConnexion: (identifiants) => new CompanionRemoteFs(new CompanionProcess(lancerCompagnon), identifiants),
+    index: new IndexFile(join(donnees, 'cache', 'sync-index.json')),
+    appareil: identiteDuPoste(reglages),
+    surEtat: (etat) => fenetre?.webContents.send(evenements.etatSyncModifie, etat),
+  });
+}
+
+function creerCorrection(): SpellcheckService {
+  // Correction orthographique (docs/spec/correction.md) : LanguageTool installé par Notes à côté de l'AppImage, démarré avec la session.
+  // Hors AppImage, NOTES_LANGUAGETOOL_ADRESSE désigne un serveur déjà lancé (essais de bout en bout).
+  const adresseExterne = app.isPackaged ? undefined : process.env['NOTES_LANGUAGETOOL_ADRESSE'];
+  const brutDeMemoire = app.isPackaged ? undefined : process.env['NOTES_MEMOIRE_ESSAI'];
+  const memoireDEssai = brutDeMemoire === undefined || brutDeMemoire === '' ? undefined : Number(brutDeMemoire);
+  return new SpellcheckService({
+    dossier: dossierDeLanguageTool(process.env, homedir()),
+    demarrageDeSession: cheminDuDemarrage(process.env['XDG_CONFIG_HOME'] || join(homedir(), '.config')),
+    // Une session à part, sans cookies ni cache partagés avec la fenêtre.
+    telecharger: (adresse, signal) => session.fromPartition('telechargements-languagetool').fetch(adresse, { signal }),
+    surEtat: (etat) => fenetre?.webContents.send(evenements.etatCorrectionModifie, etat),
+    ...(adresseExterne === undefined || adresseExterne === '' ? {} : { adresseExterne }),
+    // Hors AppImage, NOTES_MEMOIRE_ESSAI simule un poste à cette mémoire (essais de bout en bout).
+    ...(memoireDEssai === undefined ? {} : { capacite: async () => ({ memoire: memoireDEssai, processeurs: 16, libre: null }) }),
+  });
+}
+
+function creerWhisper(donnees: string, obtenirCartes: () => Promise<GpuInfo[]>): WhisperService {
+  // Mémos vocaux (docs/spec/memos.md) : serveur whisper.cpp livré dans l'AppImage, modèle téléchargé à la demande à côté d'elle.
+  // Hors AppImage, NOTES_WHISPER_ADRESSE désigne un serveur déjà lancé (essais de bout en bout).
+  const adresseWhisper = app.isPackaged ? undefined : process.env['NOTES_WHISPER_ADRESSE'];
+  return new WhisperService({
+    dossier: dossierDeWhisper(process.env, homedir()),
+    binaire: join(dossierRessources(), 'whisper', 'whisper-server'),
+    // Une session à part, sans cookies ni cache partagés avec la fenêtre.
+    telecharger: (adresse, signal) => session.fromPartition('telechargements-whisper').fetch(adresse, { signal }),
+    surEtat: (etat) => fenetre?.webContents.send(evenements.etatWhisperModifie, etat),
+    carte: async () => {
+      const carte = carteRetenue(await obtenirCartes());
+      return carte?.dediee === true ? carte.nom : null;
+    },
+    ...(adresseWhisper === undefined || adresseWhisper === '' ? {} : { adresseExterne: adresseWhisper }),
+    // Vitesse de transcription propre à ce poste : à côté des réglages, pas dans le dossier des notes.
+    mesures: new TranscriptionMeasures(join(donnees, 'transcriptions.json')),
+  });
+}
+
 function demarrer(): void {
   surveillerLesPlantages();
   if (!app.requestSingleInstanceLock()) {
@@ -309,16 +396,7 @@ function demarrer(): void {
       void secrets.oublier(ancienneCleLitellm).catch(() => undefined);
       // Enregistrements de pages et écritures de la sync passent par la même file : aucun ne se glisse entre la vérification et l'écriture de l'autre.
       const fileDuVault = creerFileDAttente();
-      const sync = new SyncScheduler({
-        reglages,
-        enSerie: fileDuVault.enSerie,
-        lireMotDePasse: () => secrets.lire(cleMotDePasse),
-        localFs: () => vault.fsOuNull(),
-        creerConnexion: (identifiants) => new CompanionRemoteFs(new CompanionProcess(lancerCompagnon), identifiants),
-        index: new IndexFile(join(donnees, 'cache', 'sync-index.json')),
-        appareil: identiteDuPoste(reglages),
-        surEtat: (etat) => fenetre?.webContents.send(evenements.etatSyncModifie, etat),
-      });
+      const sync = creerSync({ reglages, enSerie: fileDuVault.enSerie, secrets, vault, lancerCompagnon, donnees });
       surModificationLocale = () => sync.signalerModificationLocale();
       // Câble débranché ou wifi coupé : « NAS injoignable » tout de suite, cycle relancé au retour du réseau.
       let enLigne = net.isOnline();
@@ -348,21 +426,7 @@ function demarrer(): void {
 
       const detourage = new BackgroundRemoval(join(dossierRessources(), 'background-removal'));
       app.on('will-quit', () => detourage.arreter());
-      // Correction orthographique (docs/spec/correction.md) : LanguageTool installé par Notes à côté de l'AppImage, démarré avec la session.
-      // Hors AppImage, NOTES_LANGUAGETOOL_ADRESSE désigne un serveur déjà lancé (essais de bout en bout).
-      const adresseExterne = app.isPackaged ? undefined : process.env['NOTES_LANGUAGETOOL_ADRESSE'];
-      const brutDeMemoire = app.isPackaged ? undefined : process.env['NOTES_MEMOIRE_ESSAI'];
-      const memoireDEssai = brutDeMemoire === undefined || brutDeMemoire === '' ? undefined : Number(brutDeMemoire);
-      const correction = new SpellcheckService({
-        dossier: dossierDeLanguageTool(process.env, homedir()),
-        demarrageDeSession: cheminDuDemarrage(process.env['XDG_CONFIG_HOME'] || join(homedir(), '.config')),
-        // Une session à part, sans cookies ni cache partagés avec la fenêtre.
-        telecharger: (adresse, signal) => session.fromPartition('telechargements-languagetool').fetch(adresse, { signal }),
-        surEtat: (etat) => fenetre?.webContents.send(evenements.etatCorrectionModifie, etat),
-        ...(adresseExterne === undefined || adresseExterne === '' ? {} : { adresseExterne }),
-        // Hors AppImage, NOTES_MEMOIRE_ESSAI simule un poste à cette mémoire (essais de bout en bout).
-        ...(memoireDEssai === undefined ? {} : { capacite: async () => ({ memoire: memoireDEssai, processeurs: 16, libre: null }) }),
-      });
+      const correction = creerCorrection();
       void correction.demarrer();
       // Notes quitte : seule une installation en cours s'arrête, LanguageTool continue pour l'extension du navigateur.
       app.on('will-quit', () => correction.arreter());
@@ -379,23 +443,7 @@ function demarrer(): void {
         return noms.filter((nom): nom is string => typeof nom === 'string' && nom !== '');
       };
       const obtenirCartes = (): Promise<GpuInfo[]> => (cartesDuPoste ??= cartesDEssai() ?? detecterCartes(sourcesDuPoste(nomsDesCartes)));
-      // Mémos vocaux (docs/spec/memos.md) : serveur whisper.cpp livré dans l'AppImage, modèle téléchargé à la demande à côté d'elle.
-      // Hors AppImage, NOTES_WHISPER_ADRESSE désigne un serveur déjà lancé (essais de bout en bout).
-      const adresseWhisper = app.isPackaged ? undefined : process.env['NOTES_WHISPER_ADRESSE'];
-      const whisper = new WhisperService({
-        dossier: dossierDeWhisper(process.env, homedir()),
-        binaire: join(dossierRessources(), 'whisper', 'whisper-server'),
-        // Une session à part, sans cookies ni cache partagés avec la fenêtre.
-        telecharger: (adresse, signal) => session.fromPartition('telechargements-whisper').fetch(adresse, { signal }),
-        surEtat: (etat) => fenetre?.webContents.send(evenements.etatWhisperModifie, etat),
-        carte: async () => {
-          const carte = carteRetenue(await obtenirCartes());
-          return carte?.dediee === true ? carte.nom : null;
-        },
-        ...(adresseWhisper === undefined || adresseWhisper === '' ? {} : { adresseExterne: adresseWhisper }),
-        // Vitesse de transcription propre à ce poste : à côté des réglages, pas dans le dossier des notes.
-        mesures: new TranscriptionMeasures(join(donnees, 'transcriptions.json')),
-      });
+      const whisper = creerWhisper(donnees, obtenirCartes);
       void whisper.demarrer();
       app.on('will-quit', () => whisper.arreter());
       const handlersVault = creerHandlersVault({ vault, file: fileDuVault, choisirDossier: () => choisirDossierVault(vault.etat().dossierPropose) });
@@ -426,6 +474,7 @@ function demarrer(): void {
       app.on('will-quit', () => void notion.arreter());
       enregistrerCanaux({
         journal,
+        rapport: serviceDeRapport(),
         notion,
         fenetre: handlersFenetre,
         vault: handlersVault,
@@ -446,8 +495,8 @@ function demarrer(): void {
             }
           },
         }),
-        // Une session à part, sans cookies ni cache partagés avec la fenêtre, comme pour les images.
         base: creerHandlersBase({ vault, enSerie: handlersVault.enSerie }),
+        // Une session à part, sans cookies ni cache partagés avec la fenêtre, comme pour les images.
         liens: creerHandlersLiens({
           vault,
           enSerie: handlersVault.enSerie,

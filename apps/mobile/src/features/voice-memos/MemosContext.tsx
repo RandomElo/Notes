@@ -20,7 +20,11 @@ interface MemosValue {
   montrerEcran(visible: boolean): void;
   /** Jette un mémo pas encore envoyé. */
   jeter(nom: string): Promise<void>;
-  demarrer(): Promise<void>;
+  /**
+   * Lance l'enregistrement. Pour le mémo d'une tâche, `date` nomme le fichier (comme sa marque dans la tâche)
+   * et `retirer` défait la marque si le mémo n'aboutit pas (annulé, trop court, micro refusé).
+   */
+  demarrer(tache?: { date: number; retirer: () => void }): Promise<void>;
   /** Range le mémo et l'envoie aussitôt si le NAS répond. */
   terminer(): Promise<void>;
   annuler(): Promise<void>;
@@ -51,6 +55,8 @@ export function MemosProvider({ children }: { children: ReactNode }) {
   const [ecranVisible, montrerEcran] = useState(true);
   /** Un seul envoi à la fois : celui d'après l'enregistrement et celui de la sync ne se croisent pas. */
   const file = useRef<Promise<void>>(Promise.resolve());
+  /** Défait la marque de la tâche du mémo en cours s'il n'aboutit pas. */
+  const retraitDeMarque = useRef<(() => void) | null>(null);
 
   const relire = useCallback(async (): Promise<PendingMemo[]> => {
     const lus = await listerMemosEnAttente(env.memosEnAttente).catch(() => []);
@@ -125,12 +131,15 @@ export function MemosProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(minuterie);
   }, [enCours, env, verifier]);
 
-  const demarrer = useCallback(async () => {
+  const demarrer = useCallback(async (tache?: { date: number; retirer: () => void }) => {
+    retraitDeMarque.current = tache?.retirer ?? null;
     try {
-      await env.enregistreur.demarrer(nomDeMemo(Date.now()));
+      await env.enregistreur.demarrer(nomDeMemo(tache?.date ?? Date.now()));
       montrerEcran(true);
       definirEnregistrement(await env.enregistreur.etat());
     } catch (erreur) {
+      retraitDeMarque.current?.();
+      retraitDeMarque.current = null;
       montrerAvis(erreur instanceof Error && erreur.message !== '' ? erreur.message : "L'enregistrement n'a pas pu commencer.");
     }
   }, [env, montrerAvis]);
@@ -138,7 +147,10 @@ export function MemosProvider({ children }: { children: ReactNode }) {
   const terminer = useCallback(async () => {
     const nom = await env.enregistreur.terminer().catch(() => null);
     definirEnregistrement(null);
+    const retrait = retraitDeMarque.current;
+    retraitDeMarque.current = null;
     if (nom === null) {
+      retrait?.();
       montrerAvis("Mémo trop court : rien n'a été gardé.");
       await relire();
       return;
@@ -155,6 +167,8 @@ export function MemosProvider({ children }: { children: ReactNode }) {
 
   const annuler = useCallback(async () => {
     await env.enregistreur.annuler().catch(() => undefined);
+    retraitDeMarque.current?.();
+    retraitDeMarque.current = null;
     definirEnregistrement(null);
   }, [env]);
 

@@ -250,6 +250,34 @@ test('une page modifiée par un autre outil est rechargée, et jamais écrasée 
   await fermer(session);
 });
 
+test('après un rechargement depuis le disque, Ctrl+Z n’annule pas la modification reçue', async () => {
+  const session = await lancer(await preparer());
+  const { page, vault } = session;
+  const fichier = join(vault, 'Courses', 'page.md');
+  await ouvrirPage(page, 'Courses');
+
+  // Une frappe d'avant le rechargement : son annulation ne doit pas non plus défaire la version reçue.
+  await editeur(page).locator('li', { hasText: 'Pâtes' }).locator('p').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' fraîches');
+  await expect.poll(() => lireCorps(vault, 'Courses')).toContain('Pâtes fraîches');
+  await attendreEnregistrement(page);
+
+  const recu = (await readFile(fichier, 'utf8')) + '- [ ] Ajouté ailleurs\n';
+  await writeFile(fichier, recu);
+  await expect(editeur(page).locator('li', { hasText: 'Ajouté ailleurs' })).toBeVisible();
+
+  await editeur(page).locator('li', { hasText: 'Tomates' }).locator('p').click();
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  // Le temps qu'un enregistrement parte, s'il devait y en avoir un.
+  await page.waitForTimeout(1500);
+  await attendreEnregistrement(page);
+  await expect(editeur(page).locator('li', { hasText: 'Ajouté ailleurs' })).toBeVisible();
+  expect(await readFile(fichier, 'utf8')).toBe(recu);
+  await fermer(session);
+});
+
 test('une note venue d’un autre outil est montrée en lecture seule, sans être modifiée', async () => {
   const session = await lancer(await preparer());
   const { page, vault } = session;
@@ -406,5 +434,19 @@ test('Ctrl+F cherche dans la page sans accents ni casse, Entrée passe au suivan
   await page.keyboard.type('été');
   await attendreEnregistrement(page);
   expect(await lireCorps(vault, 'Projets')).toBe('Été, puis ete et enfin été.\n');
+  await fermer(session);
+});
+
+test('Maj+Entrée ne coupe pas la ligne d\'un titre', async () => {
+  const session = await lancer(await preparer());
+  const { page } = session;
+  await ouvrirPage(page, 'Bienvenue');
+  const contenu = editeur(page);
+  await contenu.locator('h1').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('suite');
+  await expect(contenu.locator('h1 br')).toHaveCount(0);
+  await expect(contenu.locator('h1')).toHaveText('Bienvenue dans Notessuite');
   await fermer(session);
 });

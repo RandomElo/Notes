@@ -1,4 +1,5 @@
-import { app, ipcMain } from 'electron';
+import { app, ipcMain, shell } from 'electron';
+import { join } from 'node:path';
 import type { IpcMainInvokeEvent } from 'electron';
 import { canaux } from '../../shared/ipc-contract';
 import type { AiService } from '../ai/ai-service';
@@ -17,6 +18,8 @@ import type { creerHandlersDepotMarkdown } from './markdown-drop';
 import type { creerHandlersFenetre } from './window';
 import type { creerHandlersNotion } from './notion';
 import type { ErrorEntry, ErrorLog } from '../errors/error-log';
+import type { creerServiceDeRapport } from '../report/report-service';
+import { rapportRecu } from '../report/report-text';
 
 export interface IpcDependencies {
   nas: ReturnType<typeof creerHandlersNas>;
@@ -34,6 +37,7 @@ export interface IpcDependencies {
   ia: AiService;
   memos: ReturnType<typeof creerHandlersMemos>;
   journal: ErrorLog;
+  rapport: ReturnType<typeof creerServiceDeRapport>;
   notion: ReturnType<typeof creerHandlersNotion>;
   /** Quitter, relancer sur une nouvelle version, page demandée par `--page=<id>`, barre de recherche du poste. */
   lancement: {
@@ -48,7 +52,7 @@ export interface IpcDependencies {
 }
 
 /** Branche chaque canal du contrat sur son handler, derrière le contrôle de l'expéditeur. */
-export function enregistrerCanaux({ nas, vault, depot, fenetre, theme, sync, images, liens, base, exports, corbeille, correction, ia, memos, journal, notion, lancement, expediteurAutorise }: IpcDependencies): void {
+export function enregistrerCanaux({ nas, vault, depot, fenetre, theme, sync, images, liens, base, exports, corbeille, correction, ia, memos, journal, rapport, notion, lancement, expediteurAutorise }: IpcDependencies): void {
   const brancher = (canal: string, handler: (...arguments_: unknown[]) => unknown): void => {
     ipcMain.handle(canal, (evenement, ...arguments_) => {
       if (!expediteurAutorise(evenement)) {
@@ -101,6 +105,7 @@ export function enregistrerCanaux({ nas, vault, depot, fenetre, theme, sync, ima
   brancher(canaux.lireConflit, (demande) => vault.lireConflit(demande));
   brancher(canaux.resoudreConflit, (demande) => vault.resoudreConflit(demande));
   brancher(canaux.ecarterConflitDOrdre, (demande) => vault.ecarterConflitDOrdre(demande));
+  brancher(canaux.prendreConflitDOrdre, (demande) => vault.prendreConflitDOrdre(demande));
   brancher(canaux.lireConflitDOrdre, (demande) => vault.lireConflitDOrdre(demande));
 
   brancher(canaux.lireTheme, () => theme.lire());
@@ -131,6 +136,24 @@ export function enregistrerCanaux({ nas, vault, depot, fenetre, theme, sync, ima
     if (recue !== null) {
       journal.noter(recue);
     }
+  });
+
+  brancher(canaux.capturerPourRapport, (demande) => {
+    const moment = (demande as { moment?: unknown } | null)?.moment;
+    return moment === 'debut' || moment === 'fin' ? rapport.capturer(moment) : undefined;
+  });
+  brancher(canaux.abandonnerRapport, () => rapport.abandonner());
+  brancher(canaux.ecrireRapport, (recu) => {
+    const lu = rapportRecu(recu);
+    return lu === null ? { ok: false, message: 'Le rapport est mal formé ou trop gros.' } : rapport.ecrire(lu);
+  });
+  brancher(canaux.montrerRapport, () => {
+    const dossier = rapport.dernierDossier();
+    if (dossier === null) {
+      return false;
+    }
+    shell.showItemInFolder(join(dossier, 'rapport.md'));
+    return true;
   });
 
   brancher(canaux.choisirImages, () => images.choisir());

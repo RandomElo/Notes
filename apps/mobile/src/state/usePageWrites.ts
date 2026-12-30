@@ -11,80 +11,80 @@ export interface PageWrites {
    * en arrière-plan, après celles d'avant. Faux si elle ne change rien.
    */
   appliquer: (operation: (tr: Transform) => unknown) => boolean;
-  /** Remplace tout le corps (bloc retouché dans l'éditeur). Faux si rien ne change. */
-  remplacer: (nouveau: string) => boolean;
+  /**
+   * Remplace tout le corps (bloc retouché dans l'éditeur). Faux si rien ne change.
+   * `vu` : le corps sur lequel la retouche a été faite, quand celui de l'écran a changé depuis.
+   */
+  remplacer: (nouveau: string, vu?: string) => boolean;
 }
 
 /**
  * Modifications d'une page sur le téléphone, affichées avant d'être écrites
- * (choix d'Eloi du 2026-10-10). Rien n'est gardé sur le téléphone : chaque
- * modification part aussitôt sur le NAS, sous verrou, dans l'ordre, et le
- * cache n'est mis à jour qu'une fois le NAS écrit (docs/spec/sync.md). Chaque écriture
- * remplace le corps qu'elle a vu par le nouveau : si le NAS a autre chose
- * (page changée sur le PC), elle est refusée, l'écran revient à la version du
- * NAS et les modifications suivantes, préparées sur la version refusée, sont
- * abandonnées.
+ * (choix d'Eloi du 2026-10-10). Chacune est d'abord gardée dans le journal de
+ * secours, puis envoyée sur le NAS (rescue-journal.ts). Tant que le NAS ne
+ * l'a pas, c'est la version du journal qui s'affiche ; mise à côté (page
+ * changée sur le PC), l'écran revient à la version du NAS.
  */
-export function usePageWrites(page: string | null, corpsDuCache: string | null, modeListe: boolean): PageWrites {
-  const { modifierPage } = useNotes();
+export function usePageWrites(page: string | null, id: string | null, corpsDuCache: string | null, modeListe: boolean): PageWrites {
+  const { noterModification, envoyerModification, modificationEnAttente, misesDeCote } = useNotes();
   const [affiche, definirAffiche] = useState<string | null>(null);
   const courant = useRef<string | null>(null);
-  const file = useRef<Promise<unknown>>(Promise.resolve());
-  const enAttente = useRef(0);
-  /** Change à chaque échec : les écritures déjà en file, préparées sur une version abandonnée, ne partent pas. */
-  const generation = useRef(0);
+  const enCours = useRef(0);
+  const duJournal = page === null ? null : (modificationEnAttente(page)?.corps ?? null);
+  const ecartees = page === null ? 0 : misesDeCote(page);
 
-  // Le cache a la version du NAS : sans écriture en cours, c'est elle qu'on montre.
+  // Le journal vidé par un envoi réussi, l'écran garde sa version jusqu'à ce que le cache, relu, l'ait aussi.
   useEffect(() => {
-    if (enAttente.current === 0) {
+    if (duJournal !== null) {
+      courant.current = duJournal;
+      definirAffiche(duJournal);
+    }
+  }, [duJournal]);
+
+  // Le cache a la version du NAS : sans écriture en cours ni en attente, c'est elle qu'on montre.
+  useEffect(() => {
+    if (enCours.current === 0 && (page === null || modificationEnAttente(page) === null)) {
       courant.current = null;
       definirAffiche(null);
     }
   }, [corpsDuCache]);
 
-  const corps = affiche ?? corpsDuCache;
+  useEffect(() => {
+    courant.current = null;
+    definirAffiche(null);
+  }, [ecartees]);
+
+  const corps = duJournal ?? affiche ?? corpsDuCache;
 
   const remplacer = useCallback(
-    (nouveau: string) => {
-      const avant = courant.current ?? corpsDuCache;
+    (nouveau: string, vu?: string) => {
+      const avant = vu ?? (page === null ? null : modificationEnAttente(page)?.corps) ?? courant.current ?? corpsDuCache;
       if (page === null || avant === null || nouveau === avant) {
         return false;
       }
       courant.current = nouveau;
       definirAffiche(nouveau);
-      enAttente.current += 1;
-      const maGeneration = generation.current;
-      file.current = file.current.then(async () => {
-        try {
-          if (maGeneration !== generation.current) {
-            return;
-          }
-          const fait = await modifierPage(page, { corpsAttendu: avant, operation: () => nouveau });
-          if (!fait) {
-            generation.current += 1;
-            courant.current = null;
-            definirAffiche(null);
-          }
-        } finally {
-          // Tout écrit : l'affichage garde sa version jusqu'à ce que le cache, relu, l'ait aussi (voir l'effet plus haut).
-          enAttente.current -= 1;
-        }
+      noterModification(page, id, avant, nouveau);
+      enCours.current += 1;
+      void envoyerModification(page).finally(() => {
+        enCours.current -= 1;
       });
       return true;
     },
-    [page, corpsDuCache, modifierPage],
+    // modificationEnAttente lit le journal au moment de l'appel : pas une dépendance.
+    [page, id, corpsDuCache, noterModification, envoyerModification],
   );
 
   const appliquer = useCallback(
     (operation: (tr: Transform) => unknown) => {
-      const avant = courant.current ?? corpsDuCache;
+      const avant = (page === null ? null : modificationEnAttente(page)?.corps) ?? courant.current ?? corpsDuCache;
       if (avant === null) {
         return false;
       }
       const nouveau = modifierCorps(avant, operation, modeListe);
       return nouveau !== null && remplacer(nouveau);
     },
-    [corpsDuCache, modeListe, remplacer],
+    [page, corpsDuCache, modeListe, remplacer],
   );
 
   return { corps, appliquer, remplacer };

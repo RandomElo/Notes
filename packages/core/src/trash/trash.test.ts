@@ -286,6 +286,26 @@ describe('corbeille et NAS', () => {
     await transfererCorbeille(fs, nas);
     expect(await listerCorbeille(stockageDistant(nas))).toHaveLength(1);
   });
+
+  it('rapatriement coupé avant la suppression sur le NAS : l’entrée y reste entière et le nouvel essai aboutit', async () => {
+    const { fs, contexte, refonte } = await vaultNeuf();
+    const nas = new MemoryRemoteFs();
+    await mettreALaCorbeille(contexte, refonte.chemin);
+    await transfererCorbeille(fs, nas);
+    const [entree] = await listerCorbeille(stockageDistant(nas));
+    const surLeNas = nas.contenu();
+
+    nas.echouerSur = (operation, chemin) => operation === 'lire' && chemin.endsWith('/page.md');
+    await expect(rapatrierEntree(fs, nas, entree?.entree ?? '')).rejects.toThrow();
+    expect(nas.contenu()).toEqual(surLeNas);
+    expect(await listerCorbeille(stockageLocal(fs))).toEqual([]);
+
+    nas.echouerSur = null;
+    await rapatrierEntree(fs, nas, entree?.entree ?? '');
+    expect(await listerCorbeille(stockageDistant(nas))).toEqual([]);
+    expect(await listerCorbeille(stockageLocal(fs))).toHaveLength(1);
+    expect(fs.contenu()[`.trash/${entree?.entree}/Refonte/Étape 1/page.md`]).toBe(surLeNas[`.trash/${entree?.entree}/Refonte/Étape 1/page.md`]);
+  });
 });
 
 describe('deplacerPages', () => {

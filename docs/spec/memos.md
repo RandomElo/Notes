@@ -14,6 +14,12 @@ Pas de dictée en direct dans l'application. On enregistre un mémo sur le tél�
 - L'accueil liste les mémos pas encore envoyés (date, taille) ; toucher l'un d'eux propose de le jeter.
 - Code : `core/memos/memo-upload.ts`, `apps/mobile/src/features/voice-memos/`, plugin Kotlin `memos/`.
 
+## Mémo d'une tâche
+
+Dans une page en liste de tâches, la ligne d'une nouvelle tâche a un micro tout à droite tant qu'elle est vide (visible quand le NAS répond, la page s'écrit alors). Les tâches déjà écrites n'en ont pas. Le toucher crée la tâche avec un texte provisoire, la marque `🎤 Mémo vocal du 25/11/2026 à 10:12:33` (la date à la seconde, celle du nom du fichier audio), puis lance l'enregistrement, qui suit les règles ci-dessus (écran d'enregistrement, « Terminer », envoi sur le NAS). Le mémo terminé, une tâche vide s'ouvre juste après celle du mémo, prête à écrire (ou à recevoir un autre mémo). Mémo annulé, trop court ou micro refusé : la tâche créée disparaît, rien ne s'ouvre. Terminé depuis la notification, la marque reste, le mémo part.
+
+Sur le PC, rien n'est transcrit : la marque est suivie de deux boutons dans l'éditeur. « Écouter » lit le mémo sur place et devient « Pause » pendant la lecture ; un format que Chromium ne lit pas passe par ffmpeg. « Écrire » ouvre une fenêtre avec le mémo à écouter en haut et un champ en dessous, où l'on écrit ce qu'il dit. « Écrire dans la tâche » (ou `Ctrl+Entrée`) met ce texte à la place de la marque, sur une seule ligne, puis l'audio part à la corbeille. Échap ou « Annuler » ferment sans rien changer. Si un autre appareil édite la page, la fenêtre ne se ferme pas : elle le dit, bloque « Écrire dans la tâche » et propose « Forcer l'édition », comme le bandeau de la page ; une fois la page reprise, le texte s'écrit normalement. Si l'audio n'est pas encore arrivé sur le poste, la fenêtre le dit et le texte peut tout de même être écrit. Un mémo dont la marque est dans une page n'est pas listé dans « Mémos vocaux » ; la page se retrouve par la marque dans le texte des pages du poste, cherchée de nouveau au plus toutes les 20 s, seules les pages modifiées depuis le plus ancien mémo (à un jour près) étant lues. Une marque effacée rend son mémo à « Mémos vocaux ».
+
 ## Sur le PC
 
 - Le dossier `.notes/memos/` fait partie du dossier des notes : la sync l'amène sur le PC comme le reste. Il n'apparaît pas dans l'arborescence.

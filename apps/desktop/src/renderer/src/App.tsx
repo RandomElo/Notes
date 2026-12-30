@@ -2,7 +2,9 @@ import type { TreeNode } from '@notes/core';
 import { dossierParent, titreParDefaut, trouverNoeud } from '@notes/core';
 import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ConflictScreen } from './features/conflicts/ConflictScreen';
+import { ConflictDialog } from './features/conflicts/ConflictDialog';
+import { oublierBrouillonsSauf } from './features/conflicts/conflict-draft';
+import { useSyncStatus } from './features/status-bar/useSyncStatus';
 import { PageEditor } from './features/editor/PageEditor';
 import { PageErrorBoundary } from './features/error-log/PageErrorBoundary';
 import { BrokenMentions } from './features/mentions/BrokenMentions';
@@ -25,10 +27,12 @@ import { useTheme } from './features/theme/useTheme';
 import { TitleBar } from './features/title-bar/TitleBar';
 import { TrashScreen } from './features/trash/TrashScreen';
 import { cleDeNoeud, clesDesAncetres, trouverParCle } from './features/sidebar/tree-model';
+import { definirContexteDuRapport } from './features/bug-report/recorder';
 import { StatusBar } from './features/status-bar/StatusBar';
 import { AiPanel } from './features/ai/AiPanel';
 import { AiUsageScreen } from './features/ai/AiUsageScreen';
 import { useMemos } from './features/voice-memos/useMemos';
+import { TaskMemoDialog } from './features/voice-memos/TaskMemoDialog';
 import { ajouterRecente } from './features/mentions/recent-pages';
 import { ajouterALaPageOuverte, peutAjouter } from './features/markdown-drop/append-target';
 import { MarkdownDropDialog } from './features/markdown-drop/MarkdownDropDialog';
@@ -109,8 +113,18 @@ export function App() {
   const [exportDe, definirExportDe] = useState<string | null>(null);
   const noeudAExporter = exportDe === null ? null : trouverNoeud(vault.arbre, exportDe);
   const [choixDIcone, definirChoixDIcone] = useState<{ chemin: string; icone: string | null; x: number; y: number } | null>(null);
-  // Version en conflit ouverte dans l'écran de résolution, à la place de la page.
-  const [conflit, definirConflit] = useState<string | null>(null);
+  // Fenêtre des conflits ouverte, sur une version précise (bandeau de la page) ou sur la liste (null).
+  const [conflits, definirConflits] = useState<{ depart: string | null } | null>(null);
+  // État de la sync, partagé par la barre du bas et la fenêtre des conflits.
+  const etatSync = useSyncStatus();
+  // Les choix gardés d'une version qui n'est plus là (réglée ailleurs, supprimée) sont oubliés.
+  // Seulement après un cycle complet : désactivée ou au démarrage, la liste est vide sans rien dire.
+  const sauvegardesConnues = etatSync !== null && etatSync.derniereSync !== null && etatSync.etat !== 'injoignable' ? etatSync.sauvegardes : undefined;
+  useEffect(() => {
+    if (sauvegardesConnues !== undefined) {
+      oublierBrouillonsSauf(sauvegardesConnues);
+    }
+  }, [sauvegardesConnues]);
   // Augmente après une résolution : l'éditeur de la page repart du fichier enregistré.
   const [rechargements, definirRechargements] = useState(0);
   // Page tout juste créée, en attente de son nom : une fois nommée, le curseur va dans son contenu.
@@ -147,7 +161,6 @@ export function App() {
       definirThemeOuvert(false);
       definirCorbeilleOuverte(false);
       definirHistoriqueIaOuvert(false);
-      definirConflit(null);
     },
     [definirOnglets],
   );
@@ -160,22 +173,20 @@ export function App() {
       definirThemeOuvert(false);
       definirCorbeilleOuverte(false);
       definirHistoriqueIaOuvert(false);
-      definirConflit(null);
     },
     [definirOnglets],
   );
 
-  /** Ouvre l'écran de résolution d'une version en conflit, depuis le bandeau de la page ou le détail de la sync. */
-  const ouvrirConflit = useCallback(
+  /** Ouvre la fenêtre des conflits, sur une version (bandeau de la page) ou sur leur liste (détail de la sync). */
+  const ouvrirConflit = useCallback((sauvegarde: string | null) => definirConflits({ depart: sauvegarde }), []);
+  const fermerConflits = useCallback(() => definirConflits(null), []);
+  /** Titre de la page ou du dossier d'une sauvegarde de conflit, posée dans son dossier. */
+  const titreDeConflit = useCallback(
     (sauvegarde: string) => {
-      const page = trouverNoeud(vault.arbre, dossierParent(sauvegarde));
-      if (page?.importe !== true) {
-        return;
-      }
-      selectionner(cleDeNoeud(page));
-      definirConflit(sauvegarde);
+      const dossier = dossierParent(sauvegarde);
+      return trouverNoeud(vault.arbre, dossier)?.titre ?? (dossier === '' ? 'Dossier des notes' : (dossier.split('/').pop() ?? dossier));
     },
-    [vault.arbre, selectionner],
+    [vault.arbre],
   );
 
   /**
@@ -426,6 +437,8 @@ export function App() {
   // Titre et chemin de la page de chaque onglet ; un onglet dont la page n'existe plus reste, vide.
   const pagesDesOnglets = onglets.onglets.map((onglet) => ({ onglet, noeud: trouverParCle(vault.arbre, onglet.cle) }));
   const enAttente = usePendingPages(pagesDesOnglets.flatMap(({ noeud }) => (noeud?.importe === true ? [noeud.chemin] : [])));
+  // Le rapport de problème sait quelle page est ouverte.
+  definirContexteDuRapport(() => ({ chemin: noeudSelectionne?.chemin ?? null, titre: noeudSelectionne?.titre ?? null, onglets: onglets.onglets.length }));
   const barreDOnglets =
     vault.etat?.dossier == null ? null : (
       <TabBar
@@ -562,18 +575,6 @@ export function App() {
                 ]}
               />
             )
-          ) : noeudSelectionne?.importe === true && conflit !== null ? (
-            <ConflictScreen
-              key={conflit}
-              sauvegarde={conflit}
-              titre={noeudSelectionne.titre}
-              surFermeture={(resolu) => {
-                definirConflit(null);
-                if (resolu) {
-                  definirRechargements((nombre) => nombre + 1);
-                }
-              }}
-            />
           ) : noeudSelectionne?.importe === true ? (
             <PageErrorBoundary key={noeudSelectionne.id} surReouverture={() => definirRechargements((nombre) => nombre + 1)}>
               <PageEditor
@@ -593,8 +594,6 @@ export function App() {
                 surEntree={contenuRejoint}
                 theme={theme.theme}
                 surConflit={ouvrirConflit}
-                // Sommaire latéral permanent (docs/spec/interface.md) : plus d'interrupteur depuis le retrait de Ctrl+Maj+\.
-                sommaireVisible={true}
                 surOuvrirPage={selectionner}
                 surIcone={(x, y) => definirChoixDIcone({ chemin: noeudSelectionne.chemin, icone: noeudSelectionne.icone, x, y })}
                 surExport={() => definirExportDe(noeudSelectionne.chemin)}
@@ -617,9 +616,20 @@ export function App() {
           )}
         </main>
       </div>
-      <StatusBar surResolution={ouvrirConflit} />
+      <StatusBar etat={etatSync} surResolution={ouvrirConflit} />
+      <TaskMemoDialog etat={memos.etat} surFin={memos.recharger} />
       {rechercheOuverte && (
         <PageSearchDialog arbre={vault.arbre} recentes={recentes} ouvertures={ouvertures} surOuverture={(cle) => selectionner(cle, true)} surFermeture={() => definirRechercheOuverte(false)} />
+      )}
+      {conflits !== null && (
+        <ConflictDialog
+          sauvegardes={etatSync?.sauvegardes ?? null}
+          depart={conflits.depart}
+          titreDe={titreDeConflit}
+          surPageResolue={() => definirRechargements((nombre) => nombre + 1)}
+          surOrdreResolu={() => void vault.recharger()}
+          surFermeture={fermerConflits}
+        />
       )}
       {noeudAExporter !== null && <ExportDialog noeud={noeudAExporter} theme={theme.theme} surFermeture={() => definirExportDe(null)} />}
       {choixDIcone !== null && (

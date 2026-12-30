@@ -3,7 +3,7 @@ import { api } from '../../lib/ipc';
 import type { LockView } from '../../../../shared/ipc-contract';
 
 /** Le verrou est entretenu par le main ; le renderer ne lui signale une frappe qu'à cet intervalle au plus. */
-const intervalleDeSignalementMs = 10_000;
+const intervalleDeSignalementMs = 3_000;
 
 export interface PageLock {
   verrou: LockView;

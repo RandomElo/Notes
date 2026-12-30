@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { versOctets } from '../fs/utf8';
+import { versOctets, versTexte } from '../fs/utf8';
 import { MemoryRemoteFs } from '../testing/memory-remote-fs';
 import { LockManager, analyserVerrou, ecrireVerrou, etatDuVerrou, lireVerrou } from './lock';
 import type { LocalPageState } from './lock';
 
 const debut = Date.UTC(2026, 9, 3, 12, 0, 0);
+
+const sansAttendre = async (): Promise<void> => undefined;
 
 function monter() {
   const nas = MemoryRemoteFs.depuis({ 'Alpha/page.md': 'a\n' });
@@ -15,10 +17,12 @@ function monter() {
       instant += ms;
     },
   };
-  const poste = new LockManager(nas, { appareil: 'poste', nom: 'pc-fixe', pid: 10 }, horloge.maintenant);
-  const portable = new LockManager(nas, { appareil: 'portable', nom: 'portable', pid: 20 }, horloge.maintenant);
+  const poste = new LockManager(nas, { appareil: 'poste', nom: 'pc-fixe', pid: 10 }, horloge.maintenant, sansAttendre);
+  const portable = new LockManager(nas, { appareil: 'portable', nom: 'portable', pid: 20 }, horloge.maintenant, sansAttendre);
   return { nas, horloge, poste, portable };
 }
+
+const autreVerrou = (): string => versTexte(ecrireVerrou({ appareil: 'portable', nom: 'portable', pid: 20, heartbeat: debut }));
 
 describe('format du verrou', () => {
   it('se relit tel quel', () => {
@@ -145,6 +149,52 @@ describe('LockManager', () => {
     await portable.prendre('Alpha');
     await poste.relacher('Alpha');
     expect(nas.contenu()['Alpha/.lock']).toContain('"holder":"portable"');
+  });
+
+  it('refuse si le verrou d’un autre appareil apparaît à la relecture qui suit la pose', async () => {
+    const { nas, poste } = monter();
+    const ecrire = nas.ecrire.bind(nas);
+    nas.ecrire = async (chemin, contenu) => {
+      await ecrire(chemin, contenu);
+      nas.poser(chemin, autreVerrou());
+    };
+    expect(await poste.prendre('Alpha')).toEqual({ ok: false, nom: 'portable' });
+    expect(poste.pagesTenues()).toEqual([]);
+  });
+
+  it('refuse si un autre appareil écrit son verrou entre les deux relectures', async () => {
+    const { nas, horloge } = monter();
+    const delais: number[] = [];
+    const poste = new LockManager(nas, { appareil: 'poste', nom: 'pc-fixe', pid: 10 }, horloge.maintenant, async (ms) => {
+      delais.push(ms);
+      nas.poser('Alpha/.lock', autreVerrou());
+    });
+    expect(await poste.prendre('Alpha')).toEqual({ ok: false, nom: 'portable' });
+    expect(delais).toEqual([500]);
+    expect(poste.pagesTenues()).toEqual([]);
+    expect(nas.contenu()['Alpha/.lock']).toContain('"holder":"portable"');
+  });
+
+  it('rend aussi un verrou relâché pendant sa prise', async () => {
+    const { nas, poste } = monter();
+    const prise = poste.prendre('Alpha');
+    await poste.relacher('Alpha');
+    await prise;
+    expect(poste.pagesTenues()).toEqual([]);
+    expect(nas.contenu()['Alpha/.lock']).toBeUndefined();
+  });
+
+  it('garde le verrou si une frappe arrive pendant que l’état de la page est lu', async () => {
+    const { horloge, poste } = monter();
+    await poste.prendre('Alpha');
+    poste.quitter('Alpha');
+    horloge.avancer(20_000);
+    const entretien = await poste.entretenir(async () => {
+      await poste.prendre('Alpha');
+      return 'poussee';
+    });
+    expect(entretien.relachees).toEqual([]);
+    expect(poste.pagesTenues()).toEqual(['Alpha']);
   });
 
   it('relâche tout à la fermeture, même si le NAS ne répond plus', async () => {

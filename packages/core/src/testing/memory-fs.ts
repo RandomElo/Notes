@@ -90,9 +90,9 @@ export class MemoryLocalFs implements LocalFs {
   }
 
   /** Change la date d'un fichier sans toucher à son contenu, comme `touch`. */
-  toucher(chemin: string): void {
+  toucher(chemin: string, moment?: number): void {
     if (this.fichiers.has(chemin)) {
-      this.dates.set(chemin, this.horloge++);
+      this.dates.set(chemin, moment ?? this.horloge++);
     }
   }
 

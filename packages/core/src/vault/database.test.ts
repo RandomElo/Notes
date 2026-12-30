@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MemoryLocalFs, contexteDeTest } from '../testing/memory-fs';
 import { changerConfigDeBase, changerValeurDeBase, lireBase, renommerChampDeBase, renommerChoixDeBase, retirerChoixDeBase } from './database';
 import { changerMode } from './page-mode';
@@ -60,6 +60,14 @@ describe('base de données', () => {
     await renommerChampDeBase(contexte, 'Projets', 'État', 'Avancement');
     base = await lireBase(fs, 'Projets');
     expect(base.lignes.find((ligne) => ligne.titre === 'Site')!.enfants[0]!.valeurs).toEqual({ Avancement: 'Fait' });
+  });
+
+  it('changer une cellule ne lit pas les autres lignes', async () => {
+    const { fs, contexte } = monter();
+    await changerMode(contexte, 'Projets', 'base');
+    const lecture = vi.spyOn(fs, 'lireTexte');
+    await changerValeurDeBase(contexte, 'Projets', 'Projets/Site', 'État', 'Fait');
+    expect(lecture.mock.calls.map(([chemin]) => chemin)).not.toContain('Projets/NAS/page.md');
   });
 
   it('refuse une configuration aux noms en double ou au tri sur un champ absent', async () => {

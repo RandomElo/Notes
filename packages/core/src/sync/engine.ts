@@ -1,15 +1,18 @@
 import { LocalFsError } from '../fs/local-fs';
 import type { LocalFs } from '../fs/local-fs';
 import { dossierParent, estDansDossier, joindreChemins, nomDeBase } from '../fs/paths';
-import { RemoteFsError } from '../fs/remote-fs';
+import { RemoteFsError, estErreurDeSession } from '../fs/remote-fs';
 import type { RemoteFs } from '../fs/remote-fs';
 import { fichierPage } from '../page/types';
+import { fichierOrdre } from '../vault/order';
 import { alignerLaCasse, collisionsDeCasse } from './case';
 import { estSauvegardeDeConflit, sauvegarderVersionDistante } from './conflict';
 import { calculerDelta, memeTampon } from './delta';
 import { sha256 } from './hash';
 import { chargerIndex, enregistrerIndex } from './index-store';
-import type { FileStamp, IndexStore, SyncIndex } from './index-store';
+import type { FileStamp, IndexEntry, IndexStore, SyncIndex } from './index-store';
+import { chercherSuppressionsEnMasse, videParLaCorbeille } from './mass-deletion';
+import type { SuppressionsEnMasse } from './mass-deletion';
 import { etatDuVerrou, lireVerrou } from './lock';
 import type { LocalPageState } from './lock';
 import { estIgnore, nomDuVerrou, releverDistant, releverLocal } from './scan';
@@ -54,9 +57,6 @@ export interface CycleReport {
   durees: { releveDistant: number; total: number };
 }
 
-/** Erreurs qui arrêtent le cycle entier : le NAS ne répond plus ou refuse la session. */
-const codesFatals = new Set(['injoignable', 'identifiants_refuses', 'partage_introuvable', 'chiffrement_absent', 'non_connecte']);
-
 /** Un fichier a bougé entre le relevé et le transfert : on n'y touche pas, le cycle suivant le reprendra. */
 class Reporte extends Error {}
 
@@ -81,8 +81,17 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
   // et un changement de casse devient un renommage (voir case.ts).
   const exclus = [...new Set([...collisionsDeCasse(releveLocal), ...collisionsDeCasse(releveDistant)])];
   const renommages = await alignerLaCasse(local, distant, releveLocal, releveDistant, index, exclus);
-  const delta = calculerDelta(releveLocal, releveDistant, index);
-  const actions = delta.actions.filter((action) => !exclus.some((exclu) => estDansDossier(action.chemin, exclu)));
+  let delta = calculerDelta(releveLocal, releveDistant, index);
+  // Un côté vidé par la corbeille n'est pas un disque démonté : les suppressions sont voulues.
+  if (delta.indexIgnore && (await videParLaCorbeille(contexte, index))) {
+    delta = calculerDelta(releveLocal, releveDistant, index, false);
+  }
+  let actions = delta.actions.filter((action) => !exclus.some((exclu) => estDansDossier(action.chemin, exclu)));
+  // Trop de suppressions d'un coup : aucune n'est faite, l'index les garde et les cycles suivants les reverront.
+  const enMasse = delta.indexIgnore ? null : await chercherSuppressionsEnMasse(contexte, actions, index, releveLocal, releveDistant);
+  if (enMasse !== null) {
+    actions = actions.filter((action) => !action.type.startsWith('supprimer'));
+  }
 
   const rapport: CycleReport = {
     pousses: [],
@@ -97,6 +106,9 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
     indexIgnore: delta.indexIgnore,
     durees: { releveDistant: dureeReleveDistant, total: 0 },
   };
+  if (enMasse !== null) {
+    rapport.erreurs.push(erreurDeSuppressionsEnMasse(enMasse));
+  }
   for (const { cote, vers } of renommages) {
     (cote === 'local' ? rapport.tires : rapport.pousses).push(vers);
   }
@@ -175,7 +187,7 @@ export async function synchroniser(contexte: SyncContext): Promise<CycleReport> 
       } catch (erreur) {
         if (erreur instanceof Reporte) {
           rapport.reportes.push(chemin);
-        } else if (erreur instanceof RemoteFsError && codesFatals.has(erreur.code)) {
+        } else if (estErreurDeSession(erreur)) {
           throw erreur;
         } else {
           rapport.erreurs.push({ chemin, message: messageDe(erreur) });
@@ -207,7 +219,27 @@ export async function etatLocalDePage(local: LocalFs, index: IndexStore, cle: st
   if (infos === null) {
     return 'absente';
   }
-  const connu = (await chargerIndex(index, cle)).fichiers[fichier];
+  return etatSelonLIndex(infos, (await chargerIndex(index, cle)).fichiers[fichier]);
+}
+
+/** Parmi ces pages, celles en attente d'envoi. L'index n'est lu qu'une fois ; une page illisible n'est pas comptée. */
+export async function pagesNonPoussees(local: LocalFs, index: IndexStore, cle: string, pages: readonly string[]): Promise<string[]> {
+  if (pages.length === 0) {
+    return [];
+  }
+  const { fichiers } = await chargerIndex(index, cle);
+  const enAttente: string[] = [];
+  for (const page of pages) {
+    const fichier = joindreChemins(page, fichierPage);
+    const infos = await local.infos(fichier).catch(() => null);
+    if (infos !== null && etatSelonLIndex(infos, fichiers[fichier]) === 'en_attente') {
+      enAttente.push(page);
+    }
+  }
+  return enAttente;
+}
+
+function etatSelonLIndex(infos: FileStamp, connu: IndexEntry | undefined): LocalPageState {
   return connu !== undefined && memeTampon(infos, connu.local) ? 'poussee' : 'en_attente';
 }
 
@@ -223,6 +255,8 @@ class Transferts {
   async pousser(chemin: string, octets?: Uint8Array): Promise<void> {
     const contenu = octets ?? (await this.contexte.local.lireOctets(chemin));
     const local = await this.verifierLocal(chemin);
+    // Le verrou avant l'état du NAS : une écriture de l'autre appareil finie entre les deux se voit à la date.
+    await this.verifierVerrou(chemin);
     const distant = await this.verifierDistant(chemin);
     if (local === null || local === 'change' || distant === 'change') {
       throw new Reporte();
@@ -306,6 +340,8 @@ class Transferts {
       await this.pousser(chemin, contenuLocal);
       return { sens: 'pousse', sauvegarde: null };
     }
+    // Avant la sauvegarde : sous le verrou d'un autre, chaque cycle en ajouterait une.
+    await this.verifierVerrou(chemin);
     const dossier = dossierParent(chemin);
     const prisSurLeNas = [...this.releveDistant.keys()].filter((autre) => dossierParent(autre) === dossier).map(nomDeBase);
     const sauvegarde = await this.enExclusion(() => sauvegarderVersionDistante(this.contexte.local, chemin, contenuDistant, new Date(this.contexte.maintenant()), prisSurLeNas));
@@ -320,6 +356,7 @@ class Transferts {
   }
 
   async supprimerDistant(chemin: string): Promise<void> {
+    await this.verifierVerrou(chemin);
     const distant = await this.verifierDistant(chemin);
     if (distant === null || distant === 'change' || (await this.verifierLocal(chemin)) !== null) {
       throw new Reporte();
@@ -340,6 +377,23 @@ class Transferts {
       await this.contexte.local.supprimer(chemin);
       delete this.index.fichiers[chemin];
     });
+  }
+
+  /**
+   * Une page ou l'ordre de ses sous-pages ne part pas, et n'est pas supprimé
+   * du NAS, tant qu'un autre appareil vivant tient le verrou du dossier : il est peut-être en train de l'écrire.
+   */
+  private async verifierVerrou(chemin: string): Promise<void> {
+    const nom = nomDeBase(chemin);
+    const dossier = dossierParent(chemin);
+    // Un dossier absent du NAS au relevé n'a pas de verrou à lire.
+    if ((nom !== fichierPage && nom !== fichierOrdre) || (dossier !== '' && this.releveDistant.get(dossier)?.estDossier !== true)) {
+      return;
+    }
+    const verrou = etatDuVerrou(await lireVerrou(this.contexte.distant, dossier), this.contexte.appareil, this.contexte.maintenant());
+    if (verrou.etat === 'autre') {
+      throw new Reporte();
+    }
   }
 
   /** Une vérification du disque et l'écriture qui la suit, sans qu'un enregistrement de page se glisse entre les deux. */
@@ -401,6 +455,14 @@ async function supprimerDossierLocal(local: LocalFs, chemin: string): Promise<bo
   }
   await local.supprimer(chemin);
   return true;
+}
+
+function erreurDeSuppressionsEnMasse({ cote, manquants, connus }: SuppressionsEnMasse): { chemin: string; message: string } {
+  const [ici, autre] = cote === 'local' ? ['Dossier des notes', 'sur le NAS'] : ['NAS', 'dans le dossier des notes'];
+  return {
+    chemin: ici,
+    message: `Suppressions suspendues : ${manquants} fichiers sur ${connus} manquent de ce côté, rien n'a été supprimé. Pour confirmer, supprime-les aussi ${autre} ; sinon, recopie-les depuis là.`,
+  };
 }
 
 function messageDe(erreur: unknown): string {

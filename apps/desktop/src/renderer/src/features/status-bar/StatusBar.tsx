@@ -2,10 +2,12 @@ import { CloudAlert, CloudCheck, CloudOff, Clock, RefreshCw, TriangleAlert } fro
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SyncStatusKind } from '@notes/core';
+import { BugReportButton } from '../bug-report/BugReportButton';
+import { BugReportDialog } from '../bug-report/BugReportDialog';
 import { SpellCounter } from '../spellcheck/SpellCounter';
 import { SyncPanel } from './SyncPanel';
 import { libelleDeSync } from './sync-labels';
-import { useSyncStatus } from './useSyncStatus';
+import type { SyncStatus } from '../../../../shared/ipc-contract';
 
 const icones: Record<SyncStatusKind, { icone: LucideIcon; couleur: string }> = {
   desactivee: { icone: CloudOff, couleur: 'text-discret' },
@@ -19,10 +21,10 @@ const icones: Record<SyncStatusKind, { icone: LucideIcon; couleur: string }> = {
 /**
  * Barre de statut en bas de la fenêtre (docs/spec/interface.md) : l'état de la sync, dont
  * un clic ouvre le détail au-dessus, et le nombre
- * de fautes de la page (docs/spec/correction.md).
+ * de fautes de la page (docs/spec/correction.md). La sync n'y est qu'une icône (son détail s'affiche au survol et au clic) ;
+ * à droite, l'ampoule du rapport de problème (docs/spec/rapport.md).
  */
-export function StatusBar({ surResolution }: { surResolution: (sauvegarde: string) => void }) {
-  const etat = useSyncStatus();
+export function StatusBar({ etat, surResolution }: { etat: SyncStatus | null; surResolution: (sauvegarde: string | null) => void }) {
   const [ouvert, definirOuvert] = useState(false);
   const [maintenant, definirMaintenant] = useState(() => Date.now());
   const conteneur = useRef<HTMLDivElement>(null);
@@ -52,6 +54,8 @@ export function StatusBar({ surResolution }: { surResolution: (sauvegarde: strin
     return (
       <footer className="bg-surface text-discret flex h-7 shrink-0 items-center justify-end gap-2 px-2 text-xs">
         <SpellCounter />
+        <BugReportButton />
+        <BugReportDialog />
       </footer>
     );
   }
@@ -73,13 +77,22 @@ export function StatusBar({ surResolution }: { surResolution: (sauvegarde: strin
         <button
           ref={bouton}
           type="button"
-          onClick={() => definirOuvert((actuel) => !actuel)}
+          title={libelle}
+          aria-label={`Synchronisation : ${libelle}`}
+          onClick={() => {
+            // Un conflit à régler : le clic ouvre directement la fenêtre des conflits.
+            if (etat.etat === 'conflit') {
+              definirOuvert(false);
+              surResolution(null);
+              return;
+            }
+            definirOuvert((actuel) => !actuel);
+          }}
           aria-expanded={ouvert}
           aria-haspopup="dialog"
           className={`hover:bg-texte/10 focus-visible:bg-texte/20 flex items-center gap-1.5 rounded px-1.5 py-0.5 outline-0 ${ouvert ? 'bg-texte/10' : ''}`}
         >
           <Icone className={`size-3.5 ${couleur} ${etat.etat === 'en_cours' ? 'animate-spin' : ''}`} aria-hidden="true" />
-          {libelle}
         </button>
         {/* Annonce pour les lecteurs d'écran. Hors du bouton : dedans, elle le priverait de son nom. */}
         <span role="status" className="sr-only">
@@ -100,7 +113,9 @@ export function StatusBar({ surResolution }: { surResolution: (sauvegarde: strin
       </div>
       <div className="ml-auto flex items-center gap-2">
         <SpellCounter />
+        <BugReportButton />
       </div>
+      <BugReportDialog />
     </footer>
   );
 }

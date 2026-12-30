@@ -1,4 +1,4 @@
-import { ecrireMarkdown, lireMarkdown } from '@notes/document';
+import { lireMarkdown, markdownDuBloc, retrouverBloc } from '@notes/document';
 import type { Editor } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { useMemo, useState } from 'react';
@@ -11,17 +11,12 @@ import { brancherFermeture } from '../quick-edit/auto-pairs';
  * ligne vide le coupe en plusieurs blocs.
  */
 export function MarkdownSheet({ editeur, fermer }: { editeur: Editor; fermer: () => void }) {
-  // Le bloc de premier niveau du curseur, relevé à l'ouverture.
+  // Le bloc de premier niveau du curseur, relevé à l'ouverture. Sa position n'est pas gardée : la page peut
+  // changer sur le NAS pendant que la feuille est ouverte.
   const bloc = useMemo(() => {
-    const { $from } = editeur.state.selection;
-    const rang = $from.index(0);
+    const rang = editeur.state.selection.$from.index(0);
     const noeud = editeur.state.doc.maybeChild(rang);
-    if (noeud === null) {
-      return null;
-    }
-    const debut = $from.depth === 0 ? $from.posAtIndex(rang) : $from.before(1);
-    const markdown = ecrireMarkdown(editeur.state.doc.type.schema.nodes['doc']!.create(null, noeud)).replace(/\r?\n+$/, '');
-    return { debut, fin: debut + noeud.nodeSize, markdown };
+    return noeud === null ? null : { rang, markdown: markdownDuBloc(noeud) };
   }, [editeur]);
   const [texte, definirTexte] = useState(bloc?.markdown ?? '');
   if (bloc === null) {
@@ -34,10 +29,16 @@ export function MarkdownSheet({ editeur, fermer }: { editeur: Editor; fermer: ()
     lu.forEach((noeud) => blocs.push(editeur.schema.nodeFromJSON(noeud.toJSON())));
     const vide = blocs.length === 1 && blocs[0]!.type.name === 'paragraph' && blocs[0]!.content.size === 0;
     const tr = editeur.state.tr;
-    if (vide && editeur.state.doc.childCount > 1) {
-      tr.delete(bloc.debut, bloc.fin);
+    const place = retrouverBloc(editeur.state.doc, bloc.markdown, bloc.rang);
+    if (place === null) {
+      // Le bloc a changé ou disparu : le texte tapé va en fin de page, sans rien remplacer.
+      if (!vide && texte !== bloc.markdown) {
+        tr.insert(tr.doc.content.size, blocs);
+      }
+    } else if (vide && editeur.state.doc.childCount > 1) {
+      tr.delete(place.debut, place.fin);
     } else {
-      tr.replaceWith(bloc.debut, bloc.fin, blocs);
+      tr.replaceWith(place.debut, place.fin, blocs);
     }
     editeur.view.dispatch(tr);
     fermer();

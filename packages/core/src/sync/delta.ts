@@ -44,12 +44,12 @@ export function memeTampon(a: FileStamp | ScanEntry | null | undefined, b: FileS
  * est celui de l'exécution : dossiers à créer (parents d'abord), transferts,
  * suppressions de fichiers, puis dossiers à supprimer (enfants d'abord).
  */
-export function calculerDelta(local: Releve, distant: Releve, index: SyncIndex): Delta {
+export function calculerDelta(local: Releve, distant: Releve, index: SyncIndex, gardeFou = true): Delta {
   // Garde-fou : un côté sans aucun fichier alors que l'index en connaît, c'est un disque démonté, un dossier
   // du NAS vidé ou un mauvais réglage, pas des suppressions voulues. L'index est alors ignoré : on fusionne
-  // les deux côtés sans rien supprimer.
+  // les deux côtés sans rien supprimer. Le moteur lève ce garde-fou quand tout est à la corbeille.
   const connus = Object.keys(index.fichiers).length;
-  const indexIgnore = connus > 0 && (aucunFichier(local) || aucunFichier(distant));
+  const indexIgnore = gardeFou && connus > 0 && (aucunFichier(local) || aucunFichier(distant));
   const fichiersConnus = indexIgnore ? {} : index.fichiers;
   const dossiersConnus = new Set(indexIgnore ? [] : index.dossiers);
 

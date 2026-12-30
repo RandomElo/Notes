@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdressesDuCache } from './cache-urls';
 import { useNotes } from './NotesContext';
 
 const typesParExtension: Record<string, string> = {
@@ -29,20 +30,42 @@ export function useCacheUrls(): (chemin: string) => string | null {
 /**
  * Adresses `blob:` des fichiers du vault à afficher (images, icônes,
  * favicons). Un fichier absent du cache est demandé au NAS ; tant qu'il n'est
- * pas là, l'adresse est null, et `adresse` change d'identité quand il arrive,
- * ce qui redessine la page. Les adresses sont libérées en quittant l'écran.
+ * pas là, l'adresse est null, et `adresse` change d'identité quand il arrive
+ * ou change, ce qui redessine la page. Les adresses sont libérées quand elles
+ * sont remplacées et en quittant l'écran.
  */
 export function useFichiersDuCache(): FichiersDuCache {
   const { lireFichier, versionDuCache, etat } = useNotes();
   const [adresses, definirAdresses] = useState<ReadonlyMap<string, string | null>>(new Map());
   const demandes = useRef(new Set<string>());
-  const creees = useRef<string[]>([]);
+  const [gardees] = useState(
+    () =>
+      new AdressesDuCache(
+        (chemin, octets) => URL.createObjectURL(new Blob([octets as Uint8Array<ArrayBuffer>], { type: typeDuFichier(chemin) })),
+        (adresse) => URL.revokeObjectURL(adresse),
+      ),
+  );
+  const versionLue = useRef(versionDuCache);
 
-  // Après une sync, une image changée sur le NAS a été retirée du cache : on la redemande.
+  const charger = useCallback(
+    (chemin: string) => {
+      void gardees.lire(chemin, lireFichier).then((adresse) => {
+        if (adresse !== undefined) {
+          definirAdresses((avant) => (avant.get(chemin) === adresse ? avant : new Map(avant).set(chemin, adresse)));
+        }
+      });
+    },
+    [gardees, lireFichier],
+  );
+
+  // Après une sync, une image changée sur le NAS a été retirée du cache : on relit, l'ancienne reste affichée d'ici là.
   useEffect(() => {
-    demandes.current.clear();
-    definirAdresses((avant) => (avant.size === 0 ? avant : new Map()));
-  }, [versionDuCache]);
+    if (versionLue.current === versionDuCache) {
+      return;
+    }
+    versionLue.current = versionDuCache;
+    demandes.current.forEach(charger);
+  }, [versionDuCache, charger]);
 
   // Le NAS répond de nouveau : ce qui n'avait pas pu être téléchargé est redemandé.
   useEffect(() => {
@@ -61,12 +84,9 @@ export function useFichiersDuCache(): FichiersDuCache {
     });
   }, [etat.genre]);
 
-  useEffect(
-    () => () => {
-      creees.current.forEach((adresse) => URL.revokeObjectURL(adresse));
-    },
-    [],
-  );
+  // Les adresses remplacées sont libérées une fois les nouvelles rendues.
+  useEffect(() => gardees.liberer(), [gardees, adresses]);
+  useEffect(() => () => gardees.vider(), [gardees]);
 
   const adresse = useCallback(
     (chemin: string) => {
@@ -76,18 +96,11 @@ export function useFichiersDuCache(): FichiersDuCache {
       }
       if (!demandes.current.has(chemin)) {
         demandes.current.add(chemin);
-        lireFichier(chemin).then(
-          (octets) => {
-            const adresse = URL.createObjectURL(new Blob([octets as Uint8Array<ArrayBuffer>], { type: typeDuFichier(chemin) }));
-            creees.current.push(adresse);
-            definirAdresses((avant) => new Map(avant).set(chemin, adresse));
-          },
-          () => definirAdresses((avant) => new Map(avant).set(chemin, null)),
-        );
+        charger(chemin);
       }
       return null;
     },
-    [adresses, lireFichier],
+    [adresses, charger],
   );
   const echoue = useCallback((chemin: string) => adresses.get(chemin) === null, [adresses]);
   return useMemo(() => ({ adresse, echoue }), [adresse, echoue]);

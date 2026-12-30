@@ -1,13 +1,15 @@
-import { ajouterItemApres, ajouterTache, basculerTache, decalerADroite, decalerAGauche, deplacerItem, documentDuCorps, modifierTexteDItem, supprimerItem } from '@notes/document';
+import { marqueDeMemo } from '@notes/core';
+import { basculerTache, decalerADroite, decalerAGauche, deplacerItem, documentDuCorps, retirerMarque, supprimerItem } from '@notes/document';
 import type { Transform } from '@tiptap/pm/transform';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
-import { Check, ChevronDown, X } from 'lucide-react';
+import { Check, ChevronDown, Mic, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent as PointerEventReact, ReactNode } from 'react';
 import { brancherFermeture } from '../quick-edit/auto-pairs';
 import { useNotes } from '../../state/NotesContext';
-import { lignesDeTaches } from './todo-rows';
-import type { LigneDeTache } from './todo-rows';
+import { useMemos } from '../voice-memos/MemosContext';
+import { ecrireTache, insererTache, lignesDeTaches, trouverLigne } from './todo-rows';
+import type { LigneDeTache, Repere, Saisie } from './todo-rows';
 
 interface TodoListProps {
   /** Dossier de la page sur le NAS. */
@@ -22,9 +24,9 @@ interface TodoListProps {
   rendreBlocs: (markdown: string) => ReactNode;
 }
 
-/** Où se tape une nouvelle tâche : après la ligne « apres » (rang dans `lignes`), ou seule dans une liste vide. */
+/** Où se tape une nouvelle tâche : après la ligne « apres », ou en tête (liste vide, ou ligne disparue). */
 type Brouillon = {
-  apres: number | null;
+  apres: Repere | null;
   texte: string;
 };
 
@@ -82,13 +84,23 @@ const inactiviteDeSaisieMs = 60_000;
  */
 export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: TodoListProps) {
   const { commencerSaisie, finirSaisie, montrerAvis } = useNotes();
+  const { demarrer, enregistrement } = useMemos();
   const { lignes, horsListe } = useMemo(() => lignesDeTaches(documentDuCorps(corps)), [corps]);
-  const [edition, definirEdition] = useState<{ index: number; texte: string } | null>(null);
+  const [edition, definirEdition] = useState<Saisie | null>(null);
   const [brouillon, definirBrouillon] = useState<Brouillon | null>(null);
   const [termineReplie, definirTermineReplie] = useState(false);
   const [glisse, definirGlisse] = useState<Glissement | null>(null);
   const relache = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Marque du mémo qu'on enregistre depuis cette liste : à la fin de l'enregistrement, une tâche vide s'ouvre après elle. */
+  const marqueEnCours = useRef<string | null>(null);
   const lignesDom = useRef(new Map<number, HTMLDivElement>());
+  const conteneur = useRef<HTMLDivElement>(null);
+  /** Le corps sur lequel la saisie en cours a été écrite en quittant : les événements se doublent, elle ne part qu'une fois. */
+  const quitteSur = useRef<string | null>(null);
+  const ecrireEnQuittant = useRef<() => void>(() => undefined);
+  // La liste peut changer pendant la saisie (PC) : la tâche saisie et la place de la nouvelle se retrouvent par leur texte.
+  const rangEnSaisie = edition === null ? -1 : trouverLigne(lignes, edition.origine);
+  const rangDuBrouillon = brouillon === null || brouillon.apres === null ? -1 : trouverLigne(lignes, brouillon.apres);
 
   // En quittant la page, le verrou est rendu, qu'une saisie soit en cours ou non.
   useEffect(
@@ -179,7 +191,8 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
       return;
     }
     definirBrouillon(null);
-    definirEdition({ index, texte: lignes[index]!.texte });
+    const { texte } = lignes[index]!;
+    definirEdition({ origine: { index, texte }, depart: texte, texte });
     saisirEnFond();
   };
 
@@ -196,19 +209,16 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
     if (edition === null) {
       return;
     }
-    const ligne = lignes[edition.index];
     const texte = saisi ?? edition.texte;
+    const termine = lignes[rangEnSaisie]?.termine === true;
     definirEdition(null);
-    if (ligne !== undefined) {
-      if (texte.trim() === '') {
-        appliquer((tr) => supprimerItem(tr, ligne.position));
-      } else if (texte.trim() !== ligne.texte.trim()) {
-        appliquer((tr) => modifierTexteDItem(tr, ligne.position, texte));
-      }
-    }
+    let suite: Repere | null = null;
+    appliquer((tr) => {
+      suite = ecrireTache(tr, { ...edition, texte });
+    });
     // Entrée sur une tâche vidée la supprime et s'arrête là, comme Keep.
-    if (continuer && ligne !== undefined && !ligne.termine && texte.trim() !== '') {
-      definirBrouillon({ apres: edition.index, texte: '' });
+    if (continuer && suite !== null && !termine && texte.trim() !== '') {
+      definirBrouillon({ apres: suite, texte: '' });
     } else {
       finirPlusTard();
     }
@@ -218,31 +228,70 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
     if (brouillon === null) {
       return;
     }
-    const { apres } = brouillon;
     const texte = saisi ?? brouillon.texte;
     if (texte.trim() === '') {
       definirBrouillon(null);
       finirPlusTard();
       return;
     }
-    const ligne = apres === null ? null : lignes[apres];
-    const fait = appliquer((tr) => (ligne === null || ligne === undefined ? ajouterTache(tr, texte) : ajouterItemApres(tr, ligne.position, texte, 0)));
+    let suite: Repere | null = null;
+    const fait = appliquer((tr) => {
+      suite = insererTache(tr, brouillon.apres, texte);
+    });
     if (!fait) {
       return;
     }
-    // La tâche ajoutée est la ligne qui suit ; la suivante se tape après elle.
-    const nouvelle = apres === null ? 0 : rangApres(apres);
+    // La suivante se tape après la tâche ajoutée.
     if (continuer) {
-      definirBrouillon({ apres: nouvelle, texte: '' });
+      definirBrouillon({ apres: suite, texte: '' });
     } else {
       definirBrouillon(null);
       finirPlusTard();
     }
   };
 
-  const supprimer = (ligne: LigneDeTache): void => {
+  /**
+   * Micro d'une nouvelle tâche (docs/spec/memos.md) : la tâche est créée avec le texte provisoire
+   * du mémo, puis l'enregistrement commence. Sur le PC, Eloi écrit ce que dit le mémo.
+   */
+  const memoVocal = (): void => {
+    if (brouillon === null || refuserHorsLigne()) {
+      return;
+    }
+    const date = Date.now();
+    const marque = marqueDeMemo(date);
+    if (!appliquer((tr) => insererTache(tr, brouillon.apres, marque))) {
+      return;
+    }
+    definirBrouillon(null);
+    marqueEnCours.current = marque;
+    void demarrer({ date, retirer: () => void appliquer((tr) => retirerMarque(tr, marque)) });
+  };
+
+  // Le mémo fini, une tâche vide s'ouvre juste après celle du mémo (docs/spec/memos.md). Annulé, sa marque a disparu : rien.
+  useEffect(() => {
+    const marque = marqueEnCours.current;
+    if (enregistrement !== null || marque === null) {
+      return;
+    }
+    marqueEnCours.current = null;
+    const index = lignes.findIndex((ligne) => ligne.texteBrut.includes(marque));
+    if (index !== -1) {
+      definirEdition(null);
+      definirBrouillon({ apres: { index, texte: lignes[index]!.texte }, texte: '' });
+      saisirEnFond();
+    }
+  }, [enregistrement]);
+
+  const supprimer = (repere: Repere): void => {
     definirEdition(null);
-    appliquer((tr) => supprimerItem(tr, ligne.position));
+    appliquer((tr) => {
+      const actuelles = lignesDeTaches(tr.doc).lignes;
+      const ligne = actuelles[trouverLigne(actuelles, repere)];
+      if (ligne !== undefined) {
+        supprimerItem(tr, ligne.position);
+      }
+    });
     finirPlusTard();
   };
 
@@ -371,6 +420,72 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
     return { x: 0, y: 0 };
   };
 
+  /*
+   * L'application passe en arrière-plan (docs/spec/android.md) : la tâche ou la ligne neuve en cours est
+   * validée comme par un toucher ailleurs, mais reste en saisie. Une ligne neuve vide n'est pas écrite.
+   */
+  ecrireEnQuittant.current = () => {
+    if (quitteSur.current === corps) {
+      return;
+    }
+    const ecrire = (texte: string, operation: (tr: Transform) => Repere | null): void => {
+      let suite: Repere | null = null;
+      const fait = appliquer((tr) => {
+        suite = operation(tr);
+      });
+      if (fait) {
+        quitteSur.current = corps;
+        definirBrouillon(null);
+        definirEdition(suite === null ? null : { origine: suite, depart: texte, texte });
+      }
+    };
+    if (edition !== null) {
+      if (edition.texte === edition.depart) {
+        return;
+      }
+      if (edition.texte.trim() === '') {
+        quitteSur.current = corps;
+        validerEdition(false);
+      } else {
+        ecrire(edition.texte, (tr) => ecrireTache(tr, edition));
+      }
+    } else if (brouillon !== null && brouillon.texte.trim() !== '') {
+      ecrire(brouillon.texte, (tr) => insererTache(tr, brouillon.apres, brouillon.texte));
+    }
+  };
+
+  useEffect(() => {
+    const surVisibilite = (): void => {
+      if (document.visibilityState === 'hidden') {
+        ecrireEnQuittant.current();
+      } else {
+        // De retour : la saisie reprend là où elle était.
+        quitteSur.current = null;
+        conteneur.current?.querySelector('textarea')?.focus();
+      }
+    };
+    const surDepart = (): void => ecrireEnQuittant.current();
+    document.addEventListener('visibilitychange', surVisibilite);
+    window.addEventListener('pagehide', surDepart);
+    return () => {
+      document.removeEventListener('visibilitychange', surVisibilite);
+      window.removeEventListener('pagehide', surDepart);
+    };
+  }, []);
+
+  // La tâche saisie n'existe plus (PC) : rien de tapé, la saisie se ferme ; sinon le texte devient une nouvelle tâche.
+  useEffect(() => {
+    if (edition === null || rangEnSaisie !== -1) {
+      return;
+    }
+    definirEdition(null);
+    if (edition.texte === edition.depart || edition.texte.trim() === '') {
+      finirPlusTard();
+    } else {
+      definirBrouillon({ apres: null, texte: edition.texte });
+    }
+  }, [lignes]);
+
   const touche = (evenement: KeyboardEvent, valider: (continuer: boolean, saisi?: string) => void): void => {
     if (evenement.key === 'Enter' && !evenement.shiftKey) {
       evenement.preventDefault();
@@ -401,7 +516,14 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
         }
       }}
       onKeyDown={(evenement) => touche(evenement, valider)}
-      onBlur={() => valider(false)}
+      onBlur={(evenement) => {
+        // C'est la fenêtre qui perd le focus (application quittée) : le champ le garde et la saisie continue.
+        if (document.activeElement === evenement.currentTarget) {
+          ecrireEnQuittant.current();
+        } else {
+          valider(false);
+        }
+      }}
       onFocus={(evenement) => {
         const zone = evenement.currentTarget;
         // Le curseur à la fin du texte, comme Keep.
@@ -429,11 +551,23 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
       return false;
     }
     return (
-      <div className="flex items-start gap-1 rounded-lg bg-texte/5" style={{ paddingLeft: profondeurDAvant * 28 }}>
+      <div className="flex items-start gap-1 rounded-lg bg-texte/5" style={{ paddingLeft: profondeurDAvant * largeurDeNiveauPx }}>
         <span className="flex size-11 shrink-0 items-center justify-center">
-          <span className="size-5 rounded-[5px] bg-texte/15" />
+          <span className="size-6 rounded-md bg-texte/15" />
         </span>
         <div className="min-w-0 flex-1">{champ(brouillon.texte, (texte) => definirBrouillon({ ...brouillon, texte }), validerBrouillon, 'Nouvelle tâche')}</div>
+        {brouillon.texte.trim() === '' && modifiable && enregistrement === null && (
+          <button
+            type="button"
+            aria-label="Dicter la tâche"
+            // Garde le focus dans le champ : sinon il se fermerait, vide, avant l'enregistrement.
+            onPointerDown={(evenement) => evenement.preventDefault()}
+            onClick={memoVocal}
+            className="flex size-11 shrink-0 items-center justify-center rounded-full text-discret outline-none active:bg-texte/15"
+          >
+            <Mic className="size-5" />
+          </button>
+        )}
       </div>
     );
   };
@@ -443,14 +577,14 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
   const nombreTermine = lignes.filter((ligne) => ligne.termine).length;
 
   return (
-    <div className="select-none" onClickCapture={(evenement) => {
+    <div ref={conteneur} className="select-none" onClickCapture={(evenement) => {
       if (clicAbsorbe.current) {
         clicAbsorbe.current = false;
         evenement.stopPropagation();
         evenement.preventDefault();
       }
     }}>
-      {brouillon !== null && brouillon.apres === null && ligneBrouillon(0)}
+      {brouillon !== null && rangDuBrouillon === -1 && ligneBrouillon(0)}
       {lignes.every((ligne) => ligne.termine) && brouillon === null && (
         // Une liste vide (ou toute cochée) montre sa case (docs/spec/liste-de-taches.md) : la toucher ouvre une tâche, en tête.
         <button
@@ -464,16 +598,18 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
           className="flex w-full items-center gap-1 rounded-lg text-left text-discret outline-none active:bg-texte/10"
         >
           <span className="flex size-11 shrink-0 items-center justify-center">
-            <span className="size-5 rounded-[5px] bg-texte/15" />
+            <span className="size-6 rounded-md bg-texte/15" />
           </span>
           <span className="ligne-de-tache">{lignes.length === 0 ? 'Liste vide' : 'Tout est coché'}</span>
         </button>
       )}
       {lignes.map((ligne, index) => {
-        if (termineReplie && ligne.enTermine && index !== premierTermine) {
+        const enEdition = rangEnSaisie === index;
+        // La ligne en cours de saisie reste montrée, même passée dans « Terminé » replié.
+        const repliee = termineReplie && ligne.enTermine && !enEdition;
+        if (repliee && index !== premierTermine) {
           return null;
         }
-        const enEdition = edition?.index === index;
         const tenue = glisse !== null && index >= glisse.index && index < glisse.fin;
         return (
           <div key={index}>
@@ -487,7 +623,7 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
                 Terminé ({nombreTermine})
               </button>
             )}
-            {!(termineReplie && ligne.enTermine) && (
+            {!repliee && (
               <div
                 ref={(element) => {
                   if (element === null) {
@@ -516,13 +652,13 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
                   onClick={() => cocher(ligne)}
                   className="flex size-11 shrink-0 items-center justify-center rounded-full outline-none active:bg-texte/15"
                 >
-                  <span className={`flex size-5 items-center justify-center rounded-[5px] ${ligne.coche ? 'bg-accent text-fond' : 'bg-texte/15'} ${modifiable ? '' : 'opacity-50'}`}>
-                    {ligne.coche && <Check className="size-4" strokeWidth={3} />}
+                  <span className={`flex size-6 items-center justify-center rounded-md ${ligne.coche ? 'bg-accent text-fond' : 'bg-texte/15'} ${modifiable ? '' : 'opacity-50'}`}>
+                    {ligne.coche && <Check className="size-[18px]" strokeWidth={3} />}
                   </span>
                 </button>
                 <div className="min-w-0 flex-1">
-                  {enEdition ? (
-                    champ(edition.texte, (texte) => definirEdition({ index, texte }), validerEdition, 'Texte de la tâche')
+                  {enEdition && edition !== null ? (
+                    champ(edition.texte, (texte) => definirEdition({ ...edition, texte }), validerEdition, 'Texte de la tâche')
                   ) : (
                     <div
                       // Le rappel d'une tâche se modifie à sa vraie place, plus haut.
@@ -533,13 +669,13 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
                     </div>
                   )}
                 </div>
-                {enEdition && (
+                {enEdition && edition !== null && (
                   <button
                     type="button"
                     aria-label="Supprimer la tâche"
                     // Garde le focus dans le champ : sinon sa validation passerait avant la suppression.
                     onPointerDown={(evenement) => evenement.preventDefault()}
-                    onClick={() => supprimer(ligne)}
+                    onClick={() => supprimer(edition.origine)}
                     className="flex size-11 shrink-0 items-center justify-center rounded-full text-discret outline-none active:bg-texte/15"
                   >
                     <X className="size-5" />
@@ -547,8 +683,8 @@ export function TodoList({ page, corps, appliquer, modifiable, rendreBlocs }: To
                 )}
               </div>
             )}
-            {ligne.blocsSous !== '' && !(termineReplie && ligne.termine) && <div style={{ paddingLeft: ligne.profondeur * 28 + 48 }}>{rendreBlocs(ligne.blocsSous)}</div>}
-            {brouillon !== null && brouillon.apres !== null && rangApres(brouillon.apres) - 1 === index && ligneBrouillon(lignes[brouillon.apres]?.profondeur ?? 0)}
+            {ligne.blocsSous !== '' && !(termineReplie && ligne.termine) && <div style={{ paddingLeft: ligne.profondeur * largeurDeNiveauPx + 48 }}>{rendreBlocs(ligne.blocsSous)}</div>}
+            {rangDuBrouillon !== -1 && rangApres(rangDuBrouillon) - 1 === index && ligneBrouillon(lignes[rangDuBrouillon]!.profondeur)}
           </div>
         );
       })}

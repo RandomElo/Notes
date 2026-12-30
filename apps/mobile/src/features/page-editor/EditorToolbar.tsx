@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core';
-import { FileCode, Heading, KeyboardOff, List, ListChecks, MessageSquareText, Pilcrow } from 'lucide-react';
+import { FileCode, Heading, IndentDecrease, IndentIncrease, KeyboardOff, List, ListChecks, MessageSquareText, Pilcrow } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { decalerItem } from './list-indent';
 
 /** Le niveau suivant d'un titre : 1, 2, 3, puis retour au texte. */
 function titreSuivant(editeur: Editor): void {
@@ -28,7 +29,7 @@ function enTexte(editeur: Editor): void {
 /**
  * Barre de l'édition sur le téléphone, au-dessus du clavier (choix d'Eloi,
  * 0.15.7 : seulement l'essentiel) : texte, titre (1, 2, 3 en touchant de
- * nouveau), puces, tâches, callout (dans un callout : sa couleur et son
+ * nouveau), puces, tâches, dans une liste de quoi décaler l'item d'un niveau, callout (dans un callout : sa couleur et son
  * icône), le Markdown du bloc, et à droite, à part, fermer le clavier. Le
  * gras et le reste passent par les raccourcis de saisie du PC (`**`, `1. `).
  */
@@ -63,6 +64,8 @@ export function EditorToolbar({ editeur, ouvrirCallout, ouvrirMarkdown }: { edit
       )}
       {bouton('Liste à puces', editeur.isActive('bulletList'), () => editeur.chain().focus().toggleBulletList().run(), <List className="size-5" />)}
       {bouton('Liste de tâches', editeur.isActive('taskList'), () => editeur.chain().focus().toggleTaskList().run(), <ListChecks className="size-5" />)}
+      {dansUneListe && bouton('Remonter d’un niveau', false, () => decalerItem(editeur, -1), <IndentDecrease className="size-5" />)}
+      {dansUneListe && bouton('Ranger sous l’item du dessus', false, () => decalerItem(editeur, 1), <IndentIncrease className="size-5" />)}
       {bouton(
         editeur.isActive('callout') ? 'Couleur et icône du callout' : 'Callout',
         editeur.isActive('callout'),

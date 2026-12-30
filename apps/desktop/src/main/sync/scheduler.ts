@@ -1,4 +1,4 @@
-import { LockManager, RemoteFsError, etatApresCycle, etatApresEchec, etatDesactive, etatEnCours, etatLocalDePage, purgerCorbeille, sousDossierDistant, stockageDistant, synchroniser, transfererCorbeille } from '@notes/core';
+import { LockManager, RemoteFsError, etatApresCycle, etatApresEchec, etatDesactive, etatEnCours, etatLocalDePage, pagesNonPoussees, purgerCorbeille, sousDossierDistant, stockageDistant, synchroniser, transfererCorbeille } from '@notes/core';
 import type { IndexStore, LocalFs, LockOwner, NasSettings, RemoteFs, SyncStatus, TakeResult } from '@notes/core';
 import type { LockView } from '../../shared/ipc-contract';
 import type { SettingsStore } from '../settings/settings-store';
@@ -6,6 +6,10 @@ import type { CompanionCredentials } from '../smb/protocol';
 
 /** Intervalle entre deux cycles (docs/spec/sync.md). */
 const intervalleParDefautMs = 5_000;
+/** NAS lent à relever : le cycle périodique suivant attend ce multiple de la durée du relevé, depuis le début du cycle. */
+const facteurDEspacement = 5;
+/** Espacement maximal, bien en dessous de la durée de vie d'un verrou (90 s), entretenu à chaque cycle. */
+const espacementMaximalMs = 30_000;
 /** Après une modification du dossier des notes, le cycle part ce délai plus tard : une rafale d'écritures n'en lance qu'un. */
 const delaiApresModificationParDefautMs = 1_000;
 /** À la fermeture, le dernier cycle a ce temps pour finir : au-delà, l'application se ferme quand même. */
@@ -48,8 +52,9 @@ interface Session {
 }
 
 /**
- * Déclenche la sync du desktop : au démarrage, toutes les 5 s, une seconde
- * après chaque modification du dossier des notes, à la demande et à la
+ * Déclenche la sync du desktop : au démarrage, toutes les 5 s (moins souvent
+ * si le NAS est lent à relever et qu'aucun
+ * verrou n'est tenu), une seconde après chaque modification du dossier des notes, à la demande et à la
  * fermeture (docs/spec/sync.md). Un seul cycle à la fois. Garde la connexion
  * au NAS ouverte entre deux cycles et tient les verrous de page.
  */
@@ -63,6 +68,8 @@ export class SyncScheduler {
   private cycleDemande = false;
   private minuteurDeModification: ReturnType<typeof setTimeout> | null = null;
   private minuteur: ReturnType<typeof setInterval> | null = null;
+  /** Avant cette date, l'intervalle ne lance pas de cycle. Les autres déclencheurs ne l'attendent pas. */
+  private prochainCyclePeriodique = 0;
   /** Identifiants refusés : on ne réessaie pas tout seul, pour ne pas faire verrouiller le compte par le NAS. */
   private identifiantsRefuses = false;
   private arrete = false;
@@ -82,7 +89,13 @@ export class SyncScheduler {
 
   demarrer(): void {
     void this.synchroniser();
-    this.minuteur ??= setInterval(() => void this.synchroniser(), this.dependances.intervalleMs ?? intervalleParDefautMs);
+    this.minuteur ??= setInterval(() => {
+      // Un verrou tenu n'est rendu qu'à la fin d'un cycle : pas d'espacement, la page inactive se libère à temps.
+      const verrouTenu = (this.session?.verrous.pagesTenues().length ?? 0) > 0;
+      if (verrouTenu || this.maintenant() >= this.prochainCyclePeriodique) {
+        void this.synchroniser();
+      }
+    }, this.dependances.intervalleMs ?? intervalleParDefautMs);
   }
 
   /** Lance un cycle, ou rend celui qui tourne déjà. */
@@ -204,14 +217,7 @@ export class SyncScheduler {
     if (reglages.nas === null || reglages.vaultLocal === null || local === null) {
       return [];
     }
-    const cle = cleDeLIndex(reglages.vaultLocal, reglages.nas);
-    const enAttente: string[] = [];
-    for (const page of pages) {
-      if ((await etatLocalDePage(local, this.dependances.index, cle, page).catch(() => 'absente')) === 'en_attente') {
-        enAttente.push(page);
-      }
-    }
-    return enAttente;
+    return pagesNonPoussees(local, this.dependances.index, cleDeLIndex(reglages.vaultLocal, reglages.nas), pages).catch(() => []);
   }
 
   /**
@@ -267,6 +273,7 @@ export class SyncScheduler {
         return;
       }
       this.emettre(etatEnCours(this.etatCourant));
+      const debut = this.maintenant();
       const rapport = await synchroniser({
         local,
         distant: session.distant,
@@ -276,10 +283,17 @@ export class SyncScheduler {
         appareil: (await this.dependances.appareil()).appareil,
         ...(this.dependances.enSerie === undefined ? {} : { exclusion: this.dependances.enSerie }),
       });
+      this.prochainCyclePeriodique = debut + Math.min(rapport.durees.releveDistant * facteurDEspacement, espacementMaximalMs);
       // Les pages mises à la corbeille depuis le dernier cycle partent dans celle du NAS. Sous la file
       // d'attente du vault : une restauration ou une suppression ne tombe pas au milieu.
       const exclusion = this.dependances.enSerie ?? (<T>(tache: () => Promise<T>) => tache());
-      await exclusion(() => transfererCorbeille(local, session.distant));
+      // Une entrée refusée reste sur le poste et se voit dans le détail : le reste du cycle continue.
+      await exclusion(() =>
+        transfererCorbeille(local, session.distant, (entree, erreur) => {
+          const cause = erreur instanceof Error ? erreur.message : 'Erreur inattendue.';
+          rapport.erreurs.push({ chemin: `.trash/${entree}`, message: `Reste sur ce poste, pas dans la corbeille du NAS : ${cause}` });
+        }),
+      );
       if (!this.corbeillePurgee) {
         await purgerCorbeille(stockageDistant(session.distant), this.maintenant());
         this.corbeillePurgee = true;

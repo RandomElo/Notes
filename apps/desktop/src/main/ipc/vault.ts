@@ -1,5 +1,5 @@
 import { renommerMentions } from '@notes/document';
-import { LocalFsError, VaultError, enregistrerLargeursDesTableaux, ajouterIconeImage, changerIcone, changerMode, chargerPage, mentionsCassees, pagesQuiMentionnent, reecrireCorps, creerPage, ecarterConflitDOrdre, lireConflit, lireConflitDOrdre, listerConflits, resoudreConflit, deplacerPage, deplacerPages, dupliquerPage, supprimerPageVide, enregistrerCorps, importer, lireArbre, lireContenu, renommerPage, verifierCheminRelatif } from '@notes/core';
+import { LocalFsError, VaultError, enregistrerLargeursDesTableaux, ajouterIconeImage, changerIcone, changerMode, chargerPage, mentionsCassees, pagesQuiMentionnent, reecrireCorps, creerPage, ecarterConflitDOrdre, prendreConflitDOrdre, lireConflit, lireConflitDOrdre, listerConflits, resoudreConflit, deplacerPage, deplacerPages, dupliquerPage, supprimerPageVide, enregistrerCorps, importer, lireArbre, lireContenu, renommerPage, verifierCheminRelatif } from '@notes/core';
 import type { BrokenMention, OrderConflict, PageLocation, TreeNode, VaultContext } from '@notes/core';
 import type { ConflictReadResult, PageReadResult, PageSaveResult, TrashActionResult, VaultFailure, VaultOperationResult, VaultState } from '../../shared/ipc-contract';
 import { creerFileDAttente } from '../vault/serial-queue';
@@ -238,6 +238,21 @@ export function creerHandlersVault({ vault, choisirDossier, file = creerFileDAtt
       return enSerie(async () => {
         try {
           await ecarterConflitDOrdre(vault.contexte(), sauvegarde);
+          return { ok: true };
+        } catch (erreur) {
+          return { ok: false, erreur: versErreur(erreur) };
+        }
+      });
+    },
+
+    prendreConflitDOrdre: (demande: unknown): Promise<TrashActionResult> => {
+      const { sauvegarde } = champs(demande);
+      if (!estChemin(sauvegarde)) {
+        return Promise.resolve(requeteInvalide());
+      }
+      return enSerie(async () => {
+        try {
+          await prendreConflitDOrdre(vault.contexte(), sauvegarde);
           return { ok: true };
         } catch (erreur) {
           return { ok: false, erreur: versErreur(erreur) };

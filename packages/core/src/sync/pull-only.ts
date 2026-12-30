@@ -61,13 +61,14 @@ export function estCopieDOffice(chemin: string): boolean {
 }
 
 /**
- * Le cache d'un téléphone. Un cycle et une lecture à la demande ne se
+ * Le cache d'un téléphone. Un cycle et un téléchargement à la demande ne se
  * croisent jamais : les deux passent par la même file, et l'index est
- * gardé en mémoire entre deux.
+ * gardé en mémoire entre deux. Un fichier déjà dans le cache se lit sans
+ * attendre la file.
  */
 export class PullCache {
   private file: Promise<unknown> = Promise.resolve();
-  private index: PullIndex | null = null;
+  private index: Promise<PullIndex> | null = null;
 
   constructor(private readonly contexte: PullContext) {}
 
@@ -81,12 +82,20 @@ export class PullCache {
    * reste alors dans le cache). Échoue avec l'erreur du NAS si le fichier
    * n'est pas dans le cache et que le NAS ne répond pas.
    */
-  lire(chemin: string): Promise<Uint8Array> {
-    return this.enFile(async () => {
-      const refus = verifierCheminRelatif(chemin);
-      if (refus !== null) {
-        throw new LocalFsError('chemin_invalide', refus);
+  async lire(chemin: string): Promise<Uint8Array> {
+    const refus = verifierCheminRelatif(chemin);
+    if (refus !== null) {
+      throw new LocalFsError('chemin_invalide', refus);
+    }
+    if ((await this.chargerIndex()).fichiers[chemin] !== undefined) {
+      try {
+        // L'écriture passe par un fichier temporaire renommé : on lit l'ancien ou le nouveau, jamais un morceau.
+        return await this.contexte.local.lireOctets(chemin);
+      } catch {
+        // Retiré, ou en cours de remplacement par le cycle : on attend son tour.
       }
+    }
+    return this.enFile(async () => {
       const index = await this.chargerIndex();
       const { local, distant } = this.contexte;
       if (index.fichiers[chemin] !== undefined && (await local.infos(chemin)) !== null) {
@@ -212,11 +221,12 @@ export class PullCache {
     return rapport;
   }
 
-  private async chargerIndex(): Promise<PullIndex> {
-    if (this.index !== null) {
-      return this.index;
-    }
-    this.index = lireIndex(await this.contexte.index.lire().catch(() => null), this.contexte.cle);
+  /** La promesse est gardée : une lecture et un cycle qui démarrent ensemble partagent le même index. */
+  private chargerIndex(): Promise<PullIndex> {
+    this.index ??= this.contexte.index
+      .lire()
+      .catch(() => null)
+      .then((texte) => lireIndex(texte, this.contexte.cle));
     return this.index;
   }
 

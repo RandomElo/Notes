@@ -13,8 +13,8 @@ import { fermer, lancer, ligne, preparer } from './app';
 const carteDe8Go = JSON.stringify([{ fabricant: 'amd', nom: 'Carte d’essai', vram: 8 * 1024 ** 3, dediee: true }]);
 
 /** Un vrai WAV 16 kHz mono : une seconde de la note la. Le décodeur de Chromium le lit comme un mémo. */
-function memoWav(): Buffer {
-  const echantillons = 16_000;
+function memoWav(secondes = 1): Buffer {
+  const echantillons = 16_000 * secondes;
   const octets = Buffer.alloc(44 + echantillons * 2);
   octets.write('RIFF', 0);
   octets.writeUInt32LE(36 + echantillons * 2, 4);
@@ -247,4 +247,63 @@ test('un fichier audio déposé pendant que Notes tourne, sous n’importe quel 
 
   await fermer(session);
   faux.serveur.close();
+});
+
+test('le mémo d’une tâche s’écoute et s’écrit à la main dans une fenêtre ; un mémo sans marque reste à valider', async () => {
+  const preparation = await preparer();
+  const fichier = join(preparation.vault, 'Courses', 'page.md');
+  await writeFile(fichier, `${await readFile(fichier, 'utf8')}- [ ] 🎤 Mémo vocal du 07/10/2026 à 16:24:05\n`);
+  const memos = join(preparation.vault, '.notes', 'memos');
+  await mkdir(memos, { recursive: true });
+  await writeFile(join(memos, 'memo-2026-10-07-162405.wav'), memoWav(30));
+  await writeFile(join(memos, 'memo-2026-10-08-090000.wav'), memoWav());
+  await writeFile(join(preparation.profil, 'settings.json'), JSON.stringify({ nas: null, vaultLocal: preparation.vault }));
+  const session = await lancer(preparation, []);
+  const { page, vault } = session;
+
+  // Le téléphone tient la page : on remplace les réponses du verrou, comme si le NAS le disait.
+  const { application } = session;
+  await application.evaluate(({ ipcMain }) => {
+    let force = false;
+    ipcMain.removeHandler('sync:etat-verrou');
+    ipcMain.handle('sync:etat-verrou', () => (force ? { etat: 'a_moi' } : { etat: 'autre', nom: 'Téléphone', heartbeat: Date.now() }));
+    ipcMain.removeHandler('sync:prendre-verrou');
+    ipcMain.handle('sync:prendre-verrou', (_evenement, demande: { forcer?: boolean }) => {
+      force = force || demande.forcer === true;
+      return force ? { ok: true } : { ok: false, nom: 'Téléphone' };
+    });
+  });
+
+  // Rien n'est transcrit seul : la marque attend, suivie de « Écouter » et « Écrire ».
+  await ligne(page, 'Courses').click();
+  await expect(page.getByText('Cette page est en cours de modification sur « Téléphone »')).toBeVisible();
+  const ecouter = page.getByRole('button', { name: 'Écouter', exact: true });
+  await ecouter.click();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(ecouter).toBeVisible();
+
+  await page.getByRole('button', { name: 'Écrire', exact: true }).click();
+  const fenetre = page.getByRole('dialog', { name: 'Mémo de la tâche' });
+  await expect(fenetre.getByLabel('Écouter le mémo')).toBeVisible();
+  // Page verrouillée : la fenêtre le dit et propose de forcer, au lieu de se fermer.
+  await expect(fenetre.getByRole('alert')).toContainText('Téléphone');
+  await fenetre.getByRole('textbox', { name: 'Ce que dit le mémo' }).fill('Acheter du pain\net du lait');
+  await expect(fenetre.getByRole('button', { name: 'Écrire dans la tâche' })).toBeDisabled();
+  await fenetre.getByRole('button', { name: "Forcer l'édition" }).click();
+  await expect(fenetre.getByRole('alert')).toHaveCount(0);
+  await page.keyboard.press('Control+Enter');
+  await expect(fenetre).toHaveCount(0);
+
+  // Le texte prend la place de la marque, sur une ligne ; l'audio part à la corbeille.
+  await expect.poll(async () => readFile(fichier, 'utf8')).toContain('- [ ] Acheter du pain et du lait\n');
+  expect(await readFile(fichier, 'utf8')).not.toContain('🎤');
+  await expect.poll(() => readdir(memos)).toEqual(['memo-2026-10-08-090000.wav']);
+  expect((await readdir(join(vault, '.trash'))).some((entree) => entree.endsWith('memo-2026-10-07-162405.wav'))).toBe(true);
+
+  // Le mémo sans marque attend la validation dans la page « Mémos vocaux ».
+  await ligne(page, 'Mémos vocaux').click();
+  await expect(page.getByRole('region', { name: 'Mémos en attente' }).getByRole('heading')).toHaveText('Un mémo en attente');
+
+  await fermer(session);
 });

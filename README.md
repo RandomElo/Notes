@@ -73,6 +73,7 @@ Un fichier par sujet, dans `docs/spec/` :
 | Base de données | [base-de-donnees](docs/spec/base-de-donnees.md) |
 | Base sans pages | [base-sans-pages](docs/spec/base-sans-pages.md) |
 | Import de Notion | [import-notion](docs/spec/import-notion.md) |
+| Rapport de problème | [rapport](docs/spec/rapport.md) |
 | Application Android | [android](docs/spec/android.md) |
 | Sécurité et configuration | [securite](docs/spec/securite.md) |
 | Packaging | [packaging](docs/spec/packaging.md) |
@@ -228,3 +229,13 @@ Une ligne par version livrée, la plus récente en bas.
 | 2026-10-28 | 0.26.1 | Correction discrète plus lisible, poignée de sous-tâche plus tenace |
 | 2026-10-28 | 0.26.2 | Poignée sans retard devant la case, celle de la sous-tâche et non du parent |
 | 2026-10-28 | 0.27.0 | Collage de Markdown proposé, colonne ajoutée à un tableau, PDF sans liste coupée, icônes du panneau |
+| 2026-11-14 | 0.28.0 | Ampoule de rapport de problème, synchronisation en icône |
+| 2026-11-22 | 0.28.1 | Téléphone : recherche dans la page, retrait des puces, page créée sans message |
+| 2026-11-22 | 0.28.2 | Rappel des parents regroupé dans Terminé, pas de saut de ligne dans un titre |
+| 2026-11-25 | 0.29.0 | Mémo vocal d'une tâche, transcrit seul par le PC |
+| 2026-11-25 | 0.29.1 | Une tâche vide s'ouvre après un mémo vocal de tâche |
+| 2026-12-10 | 0.30.0 | Fenêtre des conflits, repères près de la barre de défilement, choix de l'ordre |
+| 2026-12-10 | 0.30.1 | Conflits ouverts depuis l'alerte du bas, choix gardés à la fermeture |
+| 2026-12-12 | 0.31.0 | Mémo de tâche écrit à la main sur le PC, cases plus grosses au téléphone |
+| 2026-12-12 | 0.31.1 | Mémo de tâche écouté sur place, alerte de page verrouillée |
+| 2026-12-20 | 0.31.2 | Corrections d'audit : pertes de texte, verrous, synchro |

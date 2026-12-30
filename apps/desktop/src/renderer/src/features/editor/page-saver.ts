@@ -68,7 +68,8 @@ export class PageSaver {
    */
   async vider(): Promise<void> {
     this.annulerMinuterie();
-    const corps = this.modifie ? this.options.lireCorps() : null;
+    // Pendant une écriture `modifie` est faux : si elle échoue, ce corps est ce qui repartira.
+    const corps = this.aDesModifications() ? this.options.lireCorps() : null;
     if (this.enCours !== null) {
       await this.enCours;
     }

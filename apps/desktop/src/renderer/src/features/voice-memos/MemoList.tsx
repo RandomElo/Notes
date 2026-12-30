@@ -110,7 +110,9 @@ export function MemoList({ etat, surEtat }: { etat: MemosState; surEtat: (etat: 
   const [erreurDuDossier, definirErreurDuDossier] = useState<string | null>(null);
   const pret = etat.whisper.binaire && etat.whisper.modele === 'pret';
   const [dureeDeTout, definirDureeDeTout] = useState<Duration | null>(null);
-  const chemins = etat.memos.map((memo) => memo.chemin).join('\n');
+  // Les mémos d'une tâche s’écrivent depuis leur tâche (docs/spec/memos.md) : la liste ne montre que les autres.
+  const manuels = etat.memos.filter((memo) => !etat.deTaches.includes(memo.nom));
+  const chemins = manuels.map((memo) => memo.chemin).join('\n');
 
   // Durée de « Tout transcrire », estimée de nouveau quand la liste change ou qu'une revue se ferme (calage à jour).
   useEffect(() => {
@@ -133,7 +135,7 @@ export function MemoList({ etat, surEtat }: { etat: MemosState; surEtat: (etat: 
       <div className="flex items-center gap-2">
         <Mic className="text-accent size-4 shrink-0" aria-hidden="true" />
         <h2 className="flex-1 text-sm font-medium">
-          {etat.memos.length === 0 ? 'Aucun mémo en attente' : etat.memos.length === 1 ? 'Un mémo en attente' : `${etat.memos.length} mémos en attente`}
+          {manuels.length === 0 ? 'Aucun mémo en attente' : manuels.length === 1 ? 'Un mémo en attente' : `${manuels.length} mémos en attente`}
         </h2>
         <button
           type="button"
@@ -144,9 +146,9 @@ export function MemoList({ etat, surEtat }: { etat: MemosState; surEtat: (etat: 
         >
           <FolderOpen className="size-4" aria-hidden="true" />
         </button>
-        {etat.memos.length > 1 && dureeDeTout !== null && <span className="text-discret text-xs">{libelleDeLaDuree(dureeDeTout)}</span>}
-        {etat.memos.length > 1 && (
-          <button type="button" aria-disabled={!pret} onClick={() => pret && definirRevue(etat.memos)} className={boutonPrincipal}>
+        {manuels.length > 1 && dureeDeTout !== null && <span className="text-discret text-xs">{libelleDeLaDuree(dureeDeTout)}</span>}
+        {manuels.length > 1 && (
+          <button type="button" aria-disabled={!pret} onClick={() => pret && definirRevue(manuels)} className={boutonPrincipal}>
             Tout transcrire
           </button>
         )}
@@ -156,11 +158,11 @@ export function MemoList({ etat, surEtat }: { etat: MemosState; surEtat: (etat: 
           {erreurDuDossier}
         </p>
       )}
-      {etat.memos.length === 0 ? (
+      {manuels.length === 0 ? (
         <p className="text-discret text-xs">Les mémos enregistrés sur le téléphone arrivent ici par la synchronisation. Un fichier audio déposé dans le dossier des mémos (l’icône de dossier) arrive aussi. Chacun, transcrit, devient une sous-page.</p>
       ) : (
         <ul className="divide-bordure divide-y">
-          {etat.memos.map((memo) => (
+          {manuels.map((memo) => (
             <Ligne key={memo.chemin} memo={memo} pret={pret} surTranscription={() => definirRevue([memo])} surEcart={() => void api.ecarterMemo({ chemin: memo.chemin }).then(surEtat)} />
           ))}
         </ul>

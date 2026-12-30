@@ -34,3 +34,8 @@ export function trouverAvecParents(arbre: readonly TreeNode[], chemin: string): 
   }
   return null;
 }
+
+/** L'ancienne valeur si le contenu n'a pas changé : sa référence reste, les éditeurs ne sont pas reconstruits. */
+export function garderSiIdentique<T>(avant: T, apres: T): T {
+  return JSON.stringify(avant) === JSON.stringify(apres) ? avant : apres;
+}

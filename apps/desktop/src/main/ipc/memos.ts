@@ -1,12 +1,12 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cheminDeMemoValide, creerPageDeMemo, dossierDesMemos, dateDuNom, listerMemos, mettreMemoALaCorbeille, pageDesMemos, pageDesMemosMasquee, titreDuMemo, trouverPageDesMemos } from '@notes/core';
+import { cheminDeMemoValide, creerPageDeMemo, dossierDesMemos, dateDuNom, listerMemos, mettreMemoALaCorbeille, pageDesMemos, pageDesMemosMasquee, pagesDesMarques, titreDuMemo, trouverPageDesMemos } from '@notes/core';
 import type { MemoAcceptance, MemoConversion, MemoEstimate, MemosState, MemoTranscription, WhisperState } from '../../shared/memos-contract';
 import type { AiService } from '../ai/ai-service';
 import type { SettingsStore } from '../settings/settings-store';
 import type { VaultService } from '../vault/vault-service';
 import { estWav } from '../whisper/client';
-import { caracteresProbables, dureeDeTranscription } from '../whisper/timing';
+import { caracteresProbables, dureeDeTranscription, dureeDuWav } from '../whisper/timing';
 import type { WhisperService } from '../whisper/whisper-service';
 import { champs } from './vault';
 
@@ -38,10 +38,14 @@ export function creerHandlersMemos({ vault, enSerie, reglages, whisper, ia, conv
   // Le modèle se télécharge de lui-même au premier mémo (choix d'Eloi, 2026-10-08), une fois par lancement :
   // après un échec, c'est le bouton qui relance.
   let telechargementAutomatiqueFait = false;
+  /** Mémos (noms) qu'une tâche attend. Chaque mémo est cherché de nouveau au plus toutes les 20 s : une marque peut apparaître, ou être effacée. */
+  const memosDeTaches = new Set<string>();
+  const dernierEssai = new Map<string, number>();
+  const delaiDeRechercheMs = 20_000;
 
   const etat = (): Promise<MemosState> =>
     enSerie(async () => {
-      const vide = { memos: [], page: null, masquee: false, whisper: whisper.etat() };
+      const vide = { memos: [], deTaches: [], page: null, masquee: false, whisper: whisper.etat() };
       let contexte;
       try {
         contexte = vault.contexte();
@@ -49,20 +53,40 @@ export function creerHandlersMemos({ vault, enSerie, reglages, whisper, ia, conv
         return vide;
       }
       const memos = await listerMemos(contexte);
+      // Les mémos d'une tâche sont repérés par leur marque dans une page, et traités à part (docs/spec/memos.md).
+      const maintenant = Date.now();
+      for (const nom of [...memosDeTaches]) {
+        if (!memos.some((memo) => memo.nom === nom)) {
+          memosDeTaches.delete(nom);
+        }
+      }
+      const aChercher = memos.filter((memo) => maintenant - (dernierEssai.get(memo.nom) ?? 0) >= delaiDeRechercheMs);
+      if (aChercher.length > 0) {
+        for (const memo of aChercher) {
+          dernierEssai.set(memo.nom, maintenant);
+          memosDeTaches.delete(memo.nom);
+        }
+        for (const nom of (await pagesDesMarques(contexte, aChercher)).keys()) {
+          memosDeTaches.add(nom);
+        }
+      }
+      const deTaches = memos.filter((memo) => memosDeTaches.has(memo.nom)).map((memo) => memo.nom);
+      const manuels = memos.filter((memo) => !memosDeTaches.has(memo.nom));
       if (memos.length > 0 && !telechargementAutomatiqueFait && whisper.etat().binaire && whisper.etat().modele === 'absent') {
         telechargementAutomatiqueFait = true;
         whisper.installerModele();
       }
       // La page apparaît avec le premier mémo (docs/spec/memos.md).
-      const page = memos.length > 0 ? await pageDesMemos(contexte) : await trouverPageDesMemos(contexte);
+      const page = manuels.length > 0 ? await pageDesMemos(contexte) : await trouverPageDesMemos(contexte);
       let masques = (await reglages.lire()).memosMasques;
-      if (masques !== null && !pageDesMemosMasquee(masques, memos)) {
+      if (masques !== null && !pageDesMemosMasquee(masques, manuels)) {
         // Un nouveau mémo fait réapparaître la page masquée.
         masques = null;
         await reglages.ecrire({ ...(await reglages.lire()), memosMasques: null });
       }
       return {
         memos: memos.map((memo) => ({ ...memo, titre: titreDuMemo(memo.date) })),
+        deTaches,
         page,
         masquee: masques !== null,
         whisper: whisper.etat(),
@@ -113,8 +137,7 @@ export function creerHandlersMemos({ vault, enSerie, reglages, whisper, ia, conv
       }
       try {
         const wav = await convertir(join(dossier, chemin));
-        // 16 000 échantillons de 2 octets par seconde, après l'en-tête de 44 octets.
-        return { ok: true, wav, duree: (wav.length - 44) / 32_000 };
+        return { ok: true, wav, duree: dureeDuWav(wav) / 1000 };
       } catch (erreur) {
         return { ok: false, message: erreur instanceof Error ? erreur.message : 'Cet audio ne se lit pas.' };
       }

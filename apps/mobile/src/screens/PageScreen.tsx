@@ -1,9 +1,10 @@
+import { PageFindBar } from '../features/page-find/PageFindBar';
 import { analyserPage, baseParDefaut, cheminDeFavicon, cheminDuFichierPage, dossierParent, lireConfigDeBase, lireSurcharges } from '@notes/core';
 import type { BaseConfig } from '@notes/core';
 import { extraireSommaire, lireMarkdown, sansTableauDeBase } from '@notes/document';
 import { PageView, SubpagesBlock, cheminDeLImage, classeDePage, variablesDeSurcharge } from '@notes/ui';
 import type { MentionedPage, MentionViewOptions, SiteMentionOptions } from '@notes/ui';
-import { ArrowLeft, CloudOff, List, Smile } from 'lucide-react';
+import { ArrowLeft, CloudOff, List, Search, Smile } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, MouseEvent } from 'react';
 import { ImageViewer } from '../components/ImageViewer';
@@ -24,7 +25,7 @@ import { annuaireDesPages, hoteDe } from '../state/pages-directory';
 import { useFichiersDuCache } from '../state/useCacheUrls';
 import { usePageWrites } from '../state/usePageWrites';
 import { usePendingPageWrites } from '../state/usePendingPageWrites';
-import { estEnAttente } from '../state/pending-pages';
+import { estEnAttente, trouverPageEnAttente } from '../state/pending-pages';
 
 type Lecture = { etat: 'lecture' } | { etat: 'pret'; corps: string; surcharges: Record<string, string>; base: BaseConfig | null } | { etat: 'erreur' };
 
@@ -34,16 +35,22 @@ type Lecture = { etat: 'lecture' } | { etat: 'pret'; corps: string; surcharges: 
  * La page se relit après chaque sync qui a changé le cache.
  */
 export function PageScreen({ chemin: cheminDemande }: { chemin: string }) {
-  const { env, arbre, titres, theme, versionDuCache, noterPageOuverte, etat, modifiable, cheminActuel, modifierPage, montrerAvis } = useNotes();
-  // Une page créée sans NAS change de chemin quand elle arrive sur le NAS : l'écran la suit.
-  const chemin = cheminActuel(cheminDemande);
+  const { env, arbre, titres, theme, versionDuCache, noterPageOuverte, etat, modifiable, cheminActuel, modifierPage, montrerAvis, modificationEnAttente, pageEnAttente, corpsCree, envoiEnCoursDe, commencerSaisie } =
+    useNotes();
+  // Une page créée sur le téléphone change de chemin quand elle arrive sur le NAS : l'écran la suit,
+  // une fois qu'elle a quitté l'attente et que l'arborescence l'a relue. L'éditeur n'est pas remonté.
+  const neeEnAttente = estEnAttente(cheminDemande);
+  const cheminCree = cheminActuel(cheminDemande);
+  const resteEnAttente = neeEnAttente && (pageEnAttente(cheminDemande) !== null || trouverAvecParents(arbre, cheminCree) === null);
+  const chemin = resteEnAttente ? cheminDemande : cheminCree;
   const enAttente = estEnAttente(chemin);
   const navigation = useNavigation();
   const { adresse, echoue } = useFichiersDuCache();
-  const trouve = useMemo(() => trouverAvecParents(arbre, chemin), [arbre, chemin]);
+  const trouve = useMemo(() => (estEnAttente(chemin) ? trouverPageEnAttente(arbre, chemin) : trouverAvecParents(arbre, chemin)), [arbre, chemin]);
   const noeud = trouve?.noeud ?? null;
   const [lecture, definirLecture] = useState<Lecture>({ etat: 'lecture' });
   const [sommaireOuvert, definirSommaireOuvert] = useState(false);
+  const [rechercheOuverte, definirRechercheOuverte] = useState(false);
   const [image, definirImage] = useState<{ adresse: string; legende: string } | null>(null);
   const [choixDIcone, definirChoixDIcone] = useState(false);
   // Page qui reçoit la sous-page en création : la page affichée, ou une ligne de sa base (sous-ligne).
@@ -124,11 +131,27 @@ export function PageScreen({ chemin: cheminDemande }: { chemin: string }) {
   // Base de données (docs/spec/base-de-donnees.md) : sa vue remplace le bloc des sous-pages.
   const modeBase = noeud?.mode === 'base';
   /** Le corps affiché : celui du cache, avec les modifications qui partent sur le NAS (docs/spec/sync.md). */
-  const surLeNas = usePageWrites(pageModifiable && !enAttente ? noeud.chemin : null, lecture.etat === 'pret' ? lecture.corps : null, modeListe);
+  // Page tout juste créée : en attendant la lecture du fichier, le corps parti avec elle reste affiché.
+  const corpsLu = lecture.etat === 'pret' ? lecture.corps : neeEnAttente ? corpsCree(cheminDemande) : null;
+  const surLeNas = usePageWrites(pageModifiable && !enAttente ? noeud.chemin : null, noeud?.id ?? null, corpsLu, modeListe);
   /** Une page créée sans NAS : son contenu attend sur le téléphone, et s'écrit même sans NAS. */
   const surLeTelephone = usePendingPageWrites(pageModifiable && enAttente ? noeud.chemin : null, modeListe);
-  const { corps, appliquer, remplacer } = enAttente ? surLeTelephone : surLeNas;
+  const ecrivain = enAttente ? surLeTelephone : surLeNas;
+  const { corps, appliquer } = ecrivain;
+  // La même fonction avant et après le passage : l'éditeur ne voit rien changer et ne rend pas son verrou.
+  const dernierEcrivain = useRef(ecrivain);
+  dernierEcrivain.current = ecrivain;
+  const remplacerSansCoupure = useCallback((nouveau: string, vu?: string) => dernierEcrivain.current.remplacer(nouveau, vu), []);
+  const remplacer = neeEnAttente ? remplacerSansCoupure : ecrivain.remplacer;
   const ecrivable = enAttente || modifiable;
+
+  // La page vient de partir pendant une saisie : son verrou se prend sans attendre le prochain toucher.
+  useEffect(() => {
+    const actif = document.activeElement;
+    if (neeEnAttente && !enAttente && actif instanceof HTMLElement && contenu.current?.contains(actif) === true && actif.matches('textarea, [contenteditable="true"]')) {
+      void commencerSaisie(cheminDemande);
+    }
+  }, [neeEnAttente, enAttente, cheminDemande, commencerSaisie]);
   const sommaire = useMemo(() => (corps !== null ? extraireSommaire(lireMarkdown(corps).document) : []), [corps]);
   const couleurs = useMemo(() => (lecture.etat === 'pret' ? variablesDeSurcharge(lecture.surcharges, theme).variables : {}), [lecture, theme]);
 
@@ -195,13 +218,21 @@ export function PageScreen({ chemin: cheminDemande }: { chemin: string }) {
         }
         titre={noeud?.titre}
         droite={
-          sommaire.length > 0 && (
-            <BoutonIcone libelle="Sommaire" onClick={() => definirSommaireOuvert(true)}>
-              <List className="size-5" />
-            </BoutonIcone>
-          )
+          <>
+            {noeud !== null && (
+              <BoutonIcone libelle="Chercher dans la page" onClick={() => definirRechercheOuverte((ouverte) => !ouverte)}>
+                <Search className="size-5" />
+              </BoutonIcone>
+            )}
+            {sommaire.length > 0 && (
+              <BoutonIcone libelle="Sommaire" onClick={() => definirSommaireOuvert(true)}>
+                <List className="size-5" />
+              </BoutonIcone>
+            )}
+          </>
         }
       />
+      {rechercheOuverte && <PageFindBar racine={contenu} surFermeture={() => definirRechercheOuverte(false)} />}
       <main className="marge-bas px-5 pb-16" ref={contenu} style={couleurs as CSSProperties}>
         {noeud === null ? (
           <p className="py-10 text-center text-discret">Cette page n’est plus sur le NAS.</p>
@@ -222,6 +253,12 @@ export function PageScreen({ chemin: cheminDemande }: { chemin: string }) {
                   </span>
                 ))}
               </nav>
+            )}
+            {pageModifiable && !enAttente && modificationEnAttente(noeud.chemin)?.enSouffrance === true && (
+              <p className="mt-3 flex items-center gap-2 rounded-lg bg-texte/5 px-3 py-2 text-sm text-discret">
+                <CloudOff className="size-4 shrink-0" />
+                Modification pas encore sur le NAS.
+              </p>
             )}
             {pageModifiable && !modifiable && !enAttente && (
               <p className="mt-3 flex items-center gap-2 rounded-lg bg-alerte/15 px-3 py-2 text-sm text-alerte">
@@ -270,14 +307,14 @@ export function PageScreen({ chemin: cheminDemande }: { chemin: string }) {
             {enAttente && (
               <p className="mb-3 flex items-center gap-2 rounded-lg bg-texte/5 px-3 py-2 text-sm text-discret">
                 <CloudOff className="size-4 shrink-0" />
-                {modifiable ? 'Création sur le NAS…' : 'Pas encore sur le NAS : la page et ce que tu y écris partiront dès qu’il répondra.'}
+                {envoiEnCoursDe(noeud.chemin) ? 'Création sur le NAS…' : 'Pas encore sur le NAS, elle partira dès qu’il répond.'}
               </p>
             )}
             {lecture.etat === 'erreur' && <p className="py-6 text-discret">Cette page n’est pas encore sur le téléphone : elle arrivera à la prochaine synchronisation.</p>}
             {corps !== null && pageModifiable && modeListe && (
               <div onClickCapture={surClic}>
                 <TodoList
-                  page={noeud.chemin}
+                  page={neeEnAttente ? cheminDemande : noeud.chemin}
                   corps={corps}
                   modifiable={ecrivable}
                   appliquer={appliquer}
@@ -288,7 +325,7 @@ export function PageScreen({ chemin: cheminDemande }: { chemin: string }) {
             {corps !== null && pageModifiable && !modeListe && (
               <div onClickCapture={surClic}>
                 <PageEditor
-                  page={noeud.chemin}
+                  page={neeEnAttente ? cheminDemande : noeud.chemin}
                   corps={corps}
                   modifiable={ecrivable}
                   remplacer={remplacer}

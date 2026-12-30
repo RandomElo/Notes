@@ -230,6 +230,53 @@ body[data-correction='discret'] .faute-grammaire {
   outline: 0;
 }
 
+/* Bouton « Écrire » après la marque d'un mémo vocal de tâche (memo-marker-extension.ts). */
+.notes-page .boutons-memo-de-tache {
+  display: inline-flex;
+  gap: 0.3em;
+  margin-left: 0.5em;
+  vertical-align: 0.05em;
+  user-select: none;
+}
+
+.notes-page .bouton-memo-de-tache {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  border-radius: 0.4em;
+  padding: 0.1em 0.6em;
+  font-size: 0.8em;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  outline: 0;
+}
+
+.notes-page .bouton-memo-de-tache svg {
+  width: 1em;
+  height: 1em;
+}
+
+.notes-page .bouton-memo-ecouter {
+  background-color: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  color: var(--color-accent);
+}
+
+.notes-page .bouton-memo-ecouter:hover,
+.notes-page .bouton-memo-ecouter:focus-visible {
+  background-color: color-mix(in srgb, var(--color-accent) 32%, transparent);
+}
+
+.notes-page .bouton-memo-ecrire {
+  background-color: var(--color-accent);
+  color: var(--color-fond);
+}
+
+.notes-page .bouton-memo-ecrire:hover,
+.notes-page .bouton-memo-ecrire:focus-visible {
+  background-color: color-mix(in srgb, var(--color-accent) 80%, var(--color-texte));
+}
+
 .notes-page li.titre-termine button:hover {
   background-color: color-mix(in srgb, var(--color-texte) 10%, transparent);
   color: var(--color-texte);

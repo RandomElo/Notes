@@ -9,7 +9,8 @@ import type { Enregistreur, Environnement } from './environment';
  * -w @notes/mobile`) : le « NAS » est une copie en mémoire du vault d'exemple,
  * rangée dans le dossier `notes` d'un partage `partage`. Le cache passe par le
  * vrai `CapacitorLocalFs` (IndexedDB dans un navigateur). Mot de passe
- * accepté : « demo ». `?hors-ligne` dans l'adresse simule un NAS injoignable.
+ * accepté : « demo ». `?hors-ligne` dans l'adresse simule un NAS injoignable ;
+ * `window.notesDemo.panne(true)` le coupe en cours de session.
  * L'enregistreur des mémos fait semblant : le niveau du son ondule, le mémo
  * terminé est un fichier de quelques octets.
  */
@@ -30,6 +31,16 @@ export async function environnementDeDemo(): Promise<Environnement> {
     nas.poser(`notes/${chemin.slice(prefixe.length)}`, new Uint8Array(await (await fetch(adresse)).arrayBuffer()));
   }
   nas.panne = new URLSearchParams(window.location.search).has('hors-ligne');
+  // Pour les essais, dans la console : couper et rétablir le faux NAS, et le relire.
+  Object.assign(window, {
+    notesDemo: {
+      panne: (coupe: boolean) => {
+        nas.panne = coupe;
+      },
+      lister: async (chemin = '') => (await nas.lister(`notes/${chemin}`.replace(/\/$/, ''))).map((entree) => entree.nom),
+      lire: async (chemin: string) => new TextDecoder().decode(await nas.lire(`notes/${chemin}`)),
+    },
+  });
   let enregistre = false;
   const memosEnAttente = new CapacitorLocalFs(dossierDesMemosEnAttente);
   const retours = new Set<() => void>();

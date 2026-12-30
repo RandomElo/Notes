@@ -185,3 +185,30 @@ describe('dates des pages', () => {
     expect((await cache.datesDesPages()).get('Courses')).toBeGreaterThan(dates.get('Projets/Notes')!);
   });
 });
+
+describe('lecture pendant un cycle', () => {
+  it('rend un fichier déjà dans le cache sans attendre la fin de la sync', async () => {
+    const { nas, cache } = telephone({ 'Courses/page.md': 'lait\n', 'Courses/assets/a.png': 'png' });
+    await cache.tirer();
+    await cache.lire('Courses/assets/a.png');
+    nas.poser('Courses/page.md', 'lait\npain\n');
+    let debloquer = (): void => undefined;
+    const attente = new Promise<void>((resoudre) => (debloquer = resoudre));
+    const lire = nas.lire.bind(nas);
+    nas.lire = async (chemin) => {
+      await attente;
+      return lire(chemin);
+    };
+    const cycle = cache.tirer();
+    expect(versTexte(await cache.lire('Courses/assets/a.png'))).toBe('png');
+    debloquer();
+    await cycle;
+  });
+
+  it('attend son tour si le fichier indexé manque au cache', async () => {
+    const { local, cache } = telephone({ 'Courses/page.md': 'lait\n' });
+    await cache.tirer();
+    await local.supprimer('Courses/page.md');
+    expect(versTexte(await cache.lire('Courses/page.md'))).toBe('lait\n');
+  });
+});

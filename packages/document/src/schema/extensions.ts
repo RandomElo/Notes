@@ -67,7 +67,13 @@ export const extensionsDuSchema: Extensions = [
   Image,
   Callout,
   HorizontalRule.extend(sansSaisie),
-  HardBreak,
+  // Un titre tient sur une ligne : Maj+Entrée n'y coupe pas la ligne (dans le fichier, `# titre` n'a pas de saut).
+  HardBreak.extend({
+    addKeyboardShortcuts() {
+      const saut = (): boolean => this.editor.isActive('heading') || this.editor.commands.setHardBreak();
+      return { 'Mod-Enter': saut, 'Shift-Enter': saut };
+    },
+  }),
   RawBlock,
   PageMention,
   // Les liens s'ouvrent et se créent par l'application (clic, collage d'une adresse), pas par l'extension.

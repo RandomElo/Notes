@@ -14,6 +14,11 @@ import { nomDuVerrou } from './scan';
 export const dureeDeVieDuVerrouMs = 90_000;
 /** Sans frappe depuis ce délai, le desktop relâche le verrou, une fois la page poussée sur le NAS. */
 export const inactiviteAvantRelacheMs = 10_000;
+/** Après la pose, le verrou est relu une dernière fois passé ce délai : un appareil qui le posait en même temps a eu le temps d'écrire. */
+const delaiDeConfirmationMs = 500;
+
+// Présent dans Node comme dans une WebView, mais absent des types de ce paquet.
+declare const setTimeout: (rappel: () => void, ms: number) => unknown;
 
 export interface LockOwner {
   /** Identifiant propre à l'installation, tiré au hasard une fois pour toutes. */
@@ -105,10 +110,14 @@ export class LockManager {
   /** Pour chaque page tenue : la dernière frappe, et si on l'a quittée (relâchée dès qu'elle est poussée). */
   private readonly tenus = new Map<string, { derniereFrappe: number; quittee?: boolean }>();
 
+  /** Prises en cours : un relâchement demandé entre-temps attend leur fin. */
+  private readonly prises = new Map<string, Promise<TakeResult>>();
+
   constructor(
     private readonly distant: RemoteFs,
     private readonly moi: LockOwner,
     private readonly maintenant: () => number,
+    private readonly attendre: (ms: number) => Promise<void> = (ms) => new Promise((resoudre) => void setTimeout(() => resoudre(), ms)),
   ) {}
 
   /** Pages dont cet appareil tient le verrou. */
@@ -132,16 +141,35 @@ export class LockManager {
       tenu.quittee = false;
       return { ok: true };
     }
+    const prise = this.obtenir(page, forcer);
+    this.prises.set(page, prise);
+    try {
+      return await prise;
+    } finally {
+      if (this.prises.get(page) === prise) {
+        this.prises.delete(page);
+      }
+    }
+  }
+
+  private async obtenir(page: string, forcer: boolean): Promise<TakeResult> {
     const avant = await this.consulter(page);
     if (avant.etat === 'autre' && !forcer) {
       return { ok: false, nom: avant.nom };
     }
     await this.poser(page, true);
-    // Deux appareils qui posent en même temps : le dernier écrit gagne, l'autre le voit en relisant.
-    const apres = await lireVerrou(this.distant, page);
-    if (apres !== null && apres !== 'illisible' && apres.appareil !== this.moi.appareil) {
-      this.tenus.delete(page);
-      return { ok: false, nom: apres.nom };
+    // Deux appareils qui posent en même temps : le dernier écrit gagne. Relire tout de suite ne suffit pas (l'autre peut
+    // écrire juste après cette relecture, et chacun aurait relu le sien), d'où la seconde relecture après un court délai.
+    // Cela réduit le risque sans l'annuler : SMB n'offre ici aucune pose atomique.
+    for (const delai of [0, delaiDeConfirmationMs]) {
+      if (delai > 0) {
+        await this.attendre(delai);
+      }
+      const relu = await lireVerrou(this.distant, page);
+      if (relu !== null && relu !== 'illisible' && relu.appareil !== this.moi.appareil) {
+        this.tenus.delete(page);
+        return { ok: false, nom: relu.nom };
+      }
     }
     this.tenus.set(page, { derniereFrappe: this.maintenant() });
     return { ok: true };
@@ -156,9 +184,14 @@ export class LockManager {
   async entretenir(etatLocal: (page: string) => Promise<LocalPageState>): Promise<{ relachees: string[]; perdues: { page: string; nom: string }[] }> {
     const relachees: string[] = [];
     const perdues: { page: string; nom: string }[] = [];
-    for (const [page, { derniereFrappe, quittee }] of [...this.tenus]) {
+    for (const page of this.pagesTenues()) {
       const etat = await etatLocal(page);
-      if (etat === 'absente' || (etat === 'poussee' && (quittee === true || this.maintenant() - derniereFrappe >= inactiviteAvantRelacheMs))) {
+      // Lu après l'attente : une frappe arrivée pendant celle-ci compte.
+      const tenu = this.tenus.get(page);
+      if (tenu === undefined) {
+        continue;
+      }
+      if (etat === 'absente' || (etat === 'poussee' && (tenu.quittee === true || this.maintenant() - tenu.derniereFrappe >= inactiviteAvantRelacheMs))) {
         await this.relacher(page);
         relachees.push(page);
         continue;
@@ -196,6 +229,8 @@ export class LockManager {
 
   /** Retire le verrou de la page s'il est encore à cet appareil. */
   async relacher(page: string): Promise<void> {
+    // Sans cette attente, la prise en cours garderait un verrou que personne ne rendrait.
+    await this.prises.get(page)?.catch(() => undefined);
     this.tenus.delete(page);
     const actuel = await lireVerrou(this.distant, page);
     if (actuel !== null && actuel !== 'illisible' && actuel.appareil === this.moi.appareil) {
@@ -216,7 +251,8 @@ export class LockManager {
    * renaître le dossier d'une page renommée entre-temps.
    */
   private async poser(page: string, creerDossier: boolean): Promise<void> {
-    if (creerDossier) {
+    // La racine du dossier des notes existe déjà et n'a pas de nom à créer.
+    if (creerDossier && page !== '') {
       await this.distant.creerDossier(page);
     }
     await this.distant.ecrire(cheminDuVerrou(page), ecrireVerrou({ ...this.moi, heartbeat: this.maintenant() }));

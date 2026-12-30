@@ -115,6 +115,7 @@ La paire ne s'ouvre que devant la fin de la ligne, une espace ou une ponctuation
 | `Retour arrière` sur une tâche vide | La retirer, curseur à la fin de la tâche d'avant |
 | `Tab` / `Shift+Tab` | Faire une sous-tâche / la remonter d'un niveau |
 | Image collée dans une tâche | Elle va sous le texte de la tâche |
+| `Ctrl+Entrée` dans la fenêtre d'un mémo de tâche | Écrire le texte à la place de la marque (`Échap` ferme) |
 
 ## Tableaux
 
@@ -125,7 +126,7 @@ La paire ne s'ouvre que devant la fin de la ligne, une espace ou une ponctuation
 | `Ctrl+←` / `Ctrl+→` bref | Mot précédent / suivant |
 | `Ctrl+←` / `Ctrl+→` tenu | Cellule précédente / suivante |
 | `Entrée` | Cellule du dessous, nouvelle ligne sous la dernière |
-| `Ctrl+Entrée` / `Maj+Entrée` | Saut de ligne dans la cellule (`<br>` dans le fichier) |
+| `Ctrl+Entrée` / `Maj+Entrée` | Saut de ligne dans la cellule (`<br>` dans le fichier) ; sans effet dans un titre |
 | Glisser la bordure entre deux colonnes | Régler la largeur des colonnes |
 | Tirer la poignée « + » du bord droit ou bas | Ajouter des colonnes ou des lignes, la taille s'affiche pendant le geste |
 | `↓` dans la dernière ligne | Sortir du tableau |

@@ -1,11 +1,12 @@
 import { natureDIcone } from '@notes/core';
 import type { PageMode, TreeNode } from '@notes/core';
-import { avecLargeursDesTableaux, convertirEnListe, documentDuCorps, ouvrirNouvelleTache, ecrireMarkdown, largeursDesTableaux, libelleDAdresse, lireMarkdown, mentionsARenommer } from '@notes/document';
+import { avecLargeursDesTableaux, convertirEnListe, documentDuCorps, estTableauDeBase, ouvrirNouvelleTache, ecrireMarkdown, largeursDesTableaux, libelleDAdresse, lireMarkdown, mentionsARenommer } from '@notes/document';
 import type { ImageAttributes, OutlineEntry } from '@notes/document';
 import { SubpagesBlock, TableauDeBaseCache, classeDePage, definirTableauDeBaseCache, extensionsDAffichage, variablesDeSurcharge } from '@notes/ui';
 import { Node as NoeudTiptap } from '@tiptap/core';
 import type { AnyExtension } from '@tiptap/core';
 import { Dropcursor, Gapcursor, Placeholder, UndoRedo } from '@tiptap/extensions';
+import { history } from '@tiptap/pm/history';
 import { EditorContent, ReactNodeViewRenderer, useEditor } from '@tiptap/react';
 import type { MentionedPage, Theme } from '@notes/ui';
 import type { Editor } from '@tiptap/react';
@@ -67,11 +68,13 @@ import { BaseModeDialog } from '../database/BaseModeDialog';
 import { DatabaseView } from '../database/DatabaseView';
 import { PageFind } from '../find/find-extension';
 import { TodoMode, cleDuModeListe, definirModeListe } from '../todo-mode/todo-extension';
+import { TaskMemoMarkers, type TaskMemoOptions } from '../voice-memos/memo-marker-extension';
 import { allerALaFin } from './end-click';
 import { CurseurItalique } from './italic-caret';
 import { PageSaver } from './page-saver';
 import type { SaveState } from './page-saver';
 import { PageTitle } from './PageTitle';
+import { observerEditeur } from '../bug-report/recorder';
 import { inscrireVidage } from './pending-saves';
 import { SaveIndicator } from './SaveIndicator';
 import { usePageLock } from './usePageLock';
@@ -91,6 +94,8 @@ interface ExtensionsDeLEditeur {
   liens: LinkOptions;
   /** « Terminé » replié ou déplié, en mode liste. */
   surRepli: (replie: boolean) => void;
+  /** Verrou de la page, pour la fenêtre d'un mémo de tâche. */
+  memos: TaskMemoOptions;
 }
 
 /** Icône d'une page mentionnée : celle de la page, sinon une page blanche. */
@@ -104,7 +109,7 @@ function IconeDeMention({ page }: { page: MentionedPage }) {
  * collées ou déposées, correction orthographique, annuler et rétablir,
  * curseur entre deux blocs, repère de dépôt, invite.
  */
-function extensionsDeLEditeur({ chemin, agrandir, surErreurDImage, surLienDImage, surMarkdown, liens, surRepli }: ExtensionsDeLEditeur): AnyExtension[] {
+function extensionsDeLEditeur({ chemin, agrandir, surErreurDImage, surLienDImage, surMarkdown, liens, surRepli, memos }: ExtensionsDeLEditeur): AnyExtension[] {
   const affichage = extensionsDAffichage(
     { resoudre: (src) => adresseDImage(chemin(), src), agrandir },
     { pages: annuaireDesPages, Icone: IconeDeMention, ouvrir: liens.ouvrirPage },
@@ -128,6 +133,7 @@ function extensionsDeLEditeur({ chemin, agrandir, surErreurDImage, surLienDImage
     PageFind,
     TableauDeBaseCache,
     TodoMode.configure({ surRepli }),
+    TaskMemoMarkers.configure(memos),
     UndoRedo,
     Gapcursor,
     Dropcursor.configure({ color: 'var(--color-accent)', width: 2 }),
@@ -154,8 +160,6 @@ interface PageEditorProps {
   theme: Theme;
   /** Ouvre l'écran de résolution d'une version en conflit de cette page. */
   surConflit: (sauvegarde: string) => void;
-  /** Sommaire latéral, toujours affiché (docs/spec/interface.md). */
-  sommaireVisible: boolean;
   /** Ouvre une page depuis un lien ou une mention. « nouvelOnglet » : Ctrl+clic ou clic du milieu. */
   surOuvrirPage: (id: string, nouvelOnglet: boolean) => void;
   /** Ouvre le choix de l'icône de la page sous ce point. */
@@ -182,7 +186,6 @@ export function PageEditor({
   surEntree,
   theme,
   surConflit,
-  sommaireVisible,
   surOuvrirPage,
   surIcone,
   surExport,
@@ -397,6 +400,8 @@ export function PageEditor({
             surEntree={surEntree}
             surSurcharges={surSurcharges}
             lectureSeule={lectureSeule}
+            nomDuVerrou={verrou.verrou.etat === 'autre' ? verrou.verrou.nom : null}
+            surForcage={verrou.forcer}
             surFrappe={verrou.signalerFrappe}
             surEditeur={definirEditeur}
             surLecteurDeCorps={(lecteur) => {
@@ -408,7 +413,7 @@ export function PageEditor({
         )}
       </article>
       {choixDuModeDeBase && (
-        <BaseModeDialog aDesSousPages={noeud.enfants.some((enfant) => enfant.id !== null)} surChoix={(lignes) => void passerEnBase(lignes)} surAnnulation={() => definirChoixDuModeDeBase(false)} />
+        <BaseModeDialog aDesSousPages={noeud.enfants.some((enfant) => enfant.id !== null)} remplaceUnTableau={editeur?.state.doc.content.content.some(estTableauDeBase) === true} surChoix={(lignes) => void passerEnBase(lignes)} surAnnulation={() => definirChoixDuModeDeBase(false)} />
       )}
       {menu !== null && (
         <ContextMenu
@@ -440,7 +445,7 @@ export function PageEditor({
           surAnnulation={() => boutonMenu.current?.focus()}
         />
       )}
-      {sommaireVisible && <OutlineRail entrees={sommaire.entrees} courant={sommaire.courant} surChoix={allerA} />}
+      <OutlineRail entrees={sommaire.entrees} courant={sommaire.courant} surChoix={allerA} />
       {iaOuverte && editeur !== null && (
         <AiDialog
           titre={noeud.titre}
@@ -500,6 +505,10 @@ interface EditorSurfaceProps {
   surSurcharges: (surcharges: Record<string, string>) => void;
   /** Un autre appareil édite la page : on la lit sans pouvoir la modifier. */
   lectureSeule: boolean;
+  /** Appareil qui édite la page, null si personne. */
+  nomDuVerrou: string | null;
+  /** Reprend la page à l'autre appareil. */
+  surForcage: () => Promise<void>;
   /** Appelé à chaque modification du contenu, pour le verrou de la page. */
   surFrappe: () => void;
   /** Donne l'éditeur à la page, pour son sommaire. */
@@ -524,6 +533,8 @@ function EditorSurface({
   surEntree,
   surSurcharges,
   lectureSeule,
+  nomDuVerrou,
+  surForcage,
   surFrappe,
   surEditeur,
   surLecteurDeCorps,
@@ -552,12 +563,17 @@ function EditorSurface({
   // Texte d'origine de chaque bloc : c'est ce qui permet de ne réécrire que les blocs modifiés.
   const source = useRef(depart.source);
   const cheminActuel = useRef(chemin);
+  // Lus au clic sur un mémo de tâche : les extensions ne sont pas recréées quand le verrou change.
+  const verrouActuel = useRef({ nom: nomDuVerrou, forcer: surForcage });
   const editeurActuel = useRef<Editor | null>(null);
   const ouvrirPage = useRef(surOuvrirPage);
   useEffect(() => {
     cheminActuel.current = chemin;
     ouvrirPage.current = surOuvrirPage;
   }, [chemin, surOuvrirPage]);
+  useEffect(() => {
+    verrouActuel.current = { nom: nomDuVerrou, forcer: surForcage };
+  }, [nomDuVerrou, surForcage]);
   const liens = useMemo<LinkOptions>(
     () => ({
       ouvrirPage: (cible, nouvelOnglet) => ouvrirPage.current(cible, nouvelOnglet),
@@ -607,6 +623,7 @@ function EditorSurface({
         surMarkdown: (texte, position) => definirMarkdownColle({ texte, position }),
         liens,
         surRepli: definirReplie,
+        memos: { verrou: () => verrouActuel.current.nom, forcer: () => verrouActuel.current.forcer() },
       }),
     [liens, definirReplie],
   );
@@ -732,6 +749,9 @@ function EditorSurface({
     }
   }, [entrer, editeur, surEntree]);
 
+  // Le rapport de problème note les transactions et la sélection de l'éditeur pendant un enregistrement.
+  useEffect(() => (editeur === null ? undefined : observerEditeur(editeur)), [editeur]);
+
   // Changement de page ou fermeture de la fenêtre : ce qui n'est pas enregistré l'est tout de suite.
   useEffect(() => {
     sauvegarde.demarrer();
@@ -767,6 +787,10 @@ function EditorSurface({
           const document = avecLargeursDesTableaux(relu.document, lu.largeursDesTableaux);
           largeursEnregistrees.current = JSON.stringify(largeursDesTableaux(document));
           editeur.commands.setContent(document.toJSON() as object, { emitUpdate: false });
+          // L'historique repart de la version reçue : un Ctrl+Z l'annulerait sinon, ou annulerait une frappe
+          // d'avant par-dessus elle, et l'enregistrement l'écraserait sans conflit.
+          editeur.unregisterPlugin('history');
+          editeur.registerPlugin(history());
         });
       }),
     [editeur, sauvegarde, surSurcharges],

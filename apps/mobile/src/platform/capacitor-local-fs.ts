@@ -51,14 +51,11 @@ export class CapacitorLocalFs implements LocalFs {
     }
   }
 
-  /** Écrit à côté puis renomme : une coupure au milieu ne laisse jamais un fichier à moitié écrit. */
+  /** Écrit à côté puis renomme, qui remplace l'ancien : une coupure au milieu ne laisse jamais un fichier à moitié écrit. */
   async ecrireOctets(chemin: string, contenu: Uint8Array): Promise<void> {
     const complet = this.complet(chemin);
-    const temporaire = joindreChemins(dossierParent(complet), `.${nomDeBase(complet)}.ecriture.tmp`);
+    const temporaire = fichierTemporaire(complet);
     await Filesystem.writeFile({ path: temporaire, directory: Directory.Data, data: versBase64(contenu) });
-    if ((await this.stat(complet)) !== null) {
-      await Filesystem.deleteFile({ path: complet, directory: Directory.Data });
-    }
     await Filesystem.rename({ from: temporaire, to: complet, directory: Directory.Data, toDirectory: Directory.Data });
   }
 
@@ -142,17 +139,77 @@ function entree(nom: string, info: FileInfo): LocalEntry {
   return { nom, estDossier, taille: estDossier ? 0 : info.size, modifieLe: info.mtime };
 }
 
-/** Un petit fichier texte de l'application (réglages, index), hors du cache du vault. */
-export const fichierDeLApplication = {
-  async lire(chemin: string): Promise<string | null> {
-    try {
-      const { data } = await Filesystem.readFile({ path: chemin, directory: Directory.Data, encoding: Encoding.UTF8 });
-      return typeof data === 'string' ? data : await data.text();
-    } catch {
+function fichierTemporaire(complet: string): string {
+  return joindreChemins(dossierParent(complet), `.${nomDeBase(complet)}.ecriture.tmp`);
+}
+
+/** Le plugin dit qu'un fichier n'existe pas : code sur Android, message dans un navigateur. */
+function estAbsent(erreur: unknown): boolean {
+  const code = typeof erreur === 'object' && erreur !== null && 'code' in erreur ? erreur.code : undefined;
+  return code === 'OS-PLUG-FILE-0008' || (erreur instanceof Error && erreur.message.includes('does not exist'));
+}
+
+/** Null si le fichier n'existe pas ; toute autre erreur remonte. */
+async function lireSiPresent(chemin: string): Promise<string | null> {
+  try {
+    const { data } = await Filesystem.readFile({ path: chemin, directory: Directory.Data, encoding: Encoding.UTF8 });
+    return typeof data === 'string' ? data : await data.text();
+  } catch (erreur) {
+    if (estAbsent(erreur)) {
       return null;
     }
+    throw new Error(`Lecture impossible de « ${chemin} » sur le téléphone : ${erreur instanceof Error ? erreur.message : String(erreur)}`, { cause: erreur });
+  }
+}
+
+async function existe(chemin: string): Promise<boolean> {
+  try {
+    await Filesystem.stat({ path: chemin, directory: Directory.Data });
+    return true;
+  } catch (erreur) {
+    if (estAbsent(erreur)) {
+      return false;
+    }
+    throw erreur;
+  }
+}
+
+async function renommerSur(de: string, vers: string): Promise<void> {
+  await Filesystem.rename({ from: de, to: vers, directory: Directory.Data, toDirectory: Directory.Data });
+}
+
+/** Les accès à un même fichier, un à la fois : ils partagent son fichier temporaire. */
+const files = new Map<string, Promise<unknown>>();
+
+function aSonTour<T>(chemin: string, acces: () => Promise<T>): Promise<T> {
+  const resultat = (files.get(chemin) ?? Promise.resolve()).then(acces);
+  files.set(
+    chemin,
+    resultat.catch(() => undefined),
+  );
+  return resultat;
+}
+
+/**
+ * Un petit fichier texte de l'application (réglages, index, pages en attente,
+ * journal de secours), hors du cache du vault. Il est écrit à côté puis renommé.
+ * Android supprime l'ancien avant de renommer : coupé entre les deux, le fichier
+ * temporaire, complet, est le seul exemplaire.
+ */
+export const fichierDeLApplication = {
+  /** Null si le fichier n'existe pas. Lève si la lecture échoue : ne rien réécrire dans ce cas. */
+  lire(chemin: string): Promise<string | null> {
+    return aSonTour(chemin, async () => (await lireSiPresent(chemin)) ?? lireSiPresent(fichierTemporaire(chemin)));
   },
-  async ecrire(chemin: string, texte: string): Promise<void> {
-    await Filesystem.writeFile({ path: chemin, directory: Directory.Data, data: texte, encoding: Encoding.UTF8, recursive: true });
+  ecrire(chemin: string, texte: string): Promise<void> {
+    return aSonTour(chemin, async () => {
+      const temporaire = fichierTemporaire(chemin);
+      // Une coupure avant le renommage : remettre le seul exemplaire en place avant d'écrire à côté.
+      if (!(await existe(chemin)) && (await existe(temporaire))) {
+        await renommerSur(temporaire, chemin);
+      }
+      await Filesystem.writeFile({ path: temporaire, directory: Directory.Data, data: texte, encoding: Encoding.UTF8, recursive: true });
+      await renommerSur(temporaire, chemin);
+    });
   },
 };

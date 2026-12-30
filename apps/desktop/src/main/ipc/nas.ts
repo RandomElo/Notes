@@ -29,6 +29,12 @@ export function creerHandlersNas(dependances: NasHandlersDependencies) {
     stockageChiffre: secrets.stockageChiffre(),
   });
 
+  /** Le mot de passe gardé ne part que vers l'adresse et le compte pour lesquels il a été saisi. */
+  const destinataireChange = async (nouveau: NasSettings): Promise<boolean> => {
+    const ancien = (await reglages.lire()).nas;
+    return ancien === null || ancien.hote !== nouveau.hote || ancien.utilisateur !== nouveau.utilisateur;
+  };
+
   const enregistrer = async (saisie: unknown): Promise<NasSaveResult> => {
     const validation = validerReglagesNas(saisie);
     const motDePasse = extraireMotDePasse(saisie);
@@ -38,6 +44,8 @@ export function creerHandlersNas(dependances: NasHandlersDependencies) {
       erreurs.motDePasse = 'Mot de passe illisible ou trop long.';
     } else if (motDePasse === null && (await secrets.etat(cleMotDePasse)) === 'absent') {
       erreurs.motDePasse = 'Saisis le mot de passe du NAS.';
+    } else if (motDePasse === null && validation.ok && (await destinataireChange(validation.valeur))) {
+      erreurs.motDePasse = 'L’adresse ou le compte a changé : ressaisis le mot de passe.';
     }
     if (!validation.ok || Object.keys(erreurs).length > 0) {
       return { ok: false, erreurs };

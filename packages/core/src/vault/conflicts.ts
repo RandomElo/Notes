@@ -7,7 +7,7 @@ import type { SaveResult } from './content';
 import { VaultError } from './context';
 import type { VaultContext } from './context';
 import { chargerPage } from './operations';
-import { lireOrdre } from './order';
+import { ecrireOrdre, lireOrdre } from './order';
 import { lireEnfants } from './tree';
 import { estId } from '../page/id';
 
@@ -101,6 +101,26 @@ export async function ecarterConflitDOrdre(contexte: VaultContext, sauvegarde: s
   await contexte.fs.supprimer(sauvegarde);
 }
 
+/**
+ * Prend l'ordre mis de côté à la place de l'ordre actuel, puis écarte la sauvegarde. Les pages qui
+ * n'existent plus dans le dossier en sont retirées ; une sous-page absente de cet ordre s'affiche
+ * quand même, à la fin. Le nouvel ordre part ensuite sur le NAS par la sync.
+ */
+export async function prendreConflitDOrdre(contexte: VaultContext, sauvegarde: string): Promise<void> {
+  if (!estConflitDOrdre(sauvegarde) || (await contexte.fs.infos(sauvegarde))?.estDossier !== false) {
+    throw new VaultError('introuvable', "Cette sauvegarde d'ordre a déjà été écartée.");
+  }
+  const dossier = dossierParent(sauvegarde);
+  const existants = new Set((await lireEnfants(contexte.fs, dossier)).flatMap((enfant) => (enfant.id === null ? [] : [enfant.id])));
+  await ecrireOrdre(contexte.fs, dossier, idsDeLOrdre(await contexte.fs.lireTexte(sauvegarde)).filter((id) => existants.has(id)));
+  await contexte.fs.supprimer(sauvegarde);
+}
+
+/** Identifiants d'un fichier d'ordre, sans doublon ni ligne invalide. */
+function idsDeLOrdre(texte: string): string[] {
+  return [...new Set(texte.split(/\r?\n/).map((ligne) => ligne.trim()).filter(estId))];
+}
+
 /** Une page dans un ordre de sous-pages, avec ce qui la distingue de l'autre version. */
 export interface OrderEntry {
   id: string;
@@ -135,7 +155,6 @@ export async function lireConflitDOrdre(fs: LocalFs, sauvegarde: string): Promis
     throw new VaultError('introuvable', "Cette sauvegarde d'ordre a déjà été écartée.");
   }
   const dossier = dossierParent(sauvegarde);
-  const ids = (texte: string): string[] => [...new Set(texte.split(/\r?\n/).map((ligne) => ligne.trim()).filter(estId))];
   const titres = new Map((await lireEnfants(fs, dossier)).flatMap((enfant) => (enfant.id === null ? [] : [[enfant.id, enfant.titre] as const])));
-  return comparerOrdres(await lireOrdre(fs, dossier), ids(await fs.lireTexte(sauvegarde)), titres);
+  return comparerOrdres(await lireOrdre(fs, dossier), idsDeLOrdre(await fs.lireTexte(sauvegarde)), titres);
 }

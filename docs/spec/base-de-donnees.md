@@ -72,7 +72,7 @@ props:
   Priorité: "2.5"
 ```
 
-- Le corps de la page de la base contient aussi le tableau de l'état du moment, en Markdown ordinaire, pour qu'elle se lise sans l'application : première colonne « Page » faite de mentions (`[Titre](notes://uuid)`), une colonne par champ, case cochée en ✓, nombre à la française. Une sous-ligne suit sa ligne, son titre précédé de « ↳ » (un par niveau). L'application le refait après chaque changement, et à l'ouverture de la base sur le PC s'il ne dit plus vrai (une valeur changée sur le téléphone, une sous-page ajoutée). On le reconnaît à sa première cellule d'en-tête, « Page ». Absent, il s'ajoute à la fin de la page. Dans l'éditeur, il est caché : la vue de la base le remplace.
+- Le corps de la page de la base contient aussi le tableau de l'état du moment, en Markdown ordinaire, pour qu'elle se lise sans l'application : première colonne « Page » faite de mentions (`[Titre](notes://uuid)`), une colonne par champ, case cochée en ✓, nombre à la française. Une sous-ligne suit sa ligne, son titre précédé de « ↳ » (un par niveau). L'application le refait après chaque changement, et à l'ouverture de la base sur le PC s'il ne dit plus vrai (une valeur changée sur le téléphone, une sous-page ajoutée). On le reconnaît à sa première cellule d'en-tête, « Page ». Absent, il s'ajoute à la fin de la page. Si une page qui n'est pas encore une base a déjà un tableau dont la première colonne est « Page », le passage en base le remplacerait : après le choix du mode des lignes, l'application demande « Cette page a un tableau « Page » : la base va le remplacer. Continuer ? » avant de rien changer. Dans l'éditeur, il est caché : la vue de la base le remplace.
 
 ## Téléphone
 

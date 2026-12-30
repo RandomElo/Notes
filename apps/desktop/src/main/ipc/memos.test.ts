@@ -79,6 +79,24 @@ describe('handlers mémos', () => {
     expect(await memos.estimerMiseEnForme({ caracteres: 'beaucoup' })).toBeNull();
   });
 
+  it('rend à « Mémos vocaux » un mémo de tâche dont la marque est effacée', async () => {
+    const { memos, dossier, deposer } = await monter();
+    await deposer('memo-2026-10-07-162405.m4a');
+    await mkdir(join(dossier, 'Courses'), { recursive: true });
+    const page = '---\nid: 0199a0b0-0000-7000-8000-000000000009\ntitle: Courses\ncreated: 2026-10-01T10:00:00.000Z\nupdated: 2026-10-01T10:00:00.000Z\nmode: todo\n---\n';
+    await writeFile(join(dossier, 'Courses', 'page.md'), `${page}- [ ] 🎤 Mémo vocal du 07/10/2026 à 16:24:05\n`);
+    const debut = Date.now();
+    const horloge = vi.spyOn(Date, 'now').mockReturnValue(debut);
+    try {
+      expect((await memos.etat()).deTaches).toEqual(['memo-2026-10-07-162405.m4a']);
+      await writeFile(join(dossier, 'Courses', 'page.md'), page);
+      horloge.mockReturnValue(debut + 20_000);
+      expect((await memos.etat()).deTaches).toEqual([]);
+    } finally {
+      horloge.mockRestore();
+    }
+  });
+
   it('ouvre le dossier des mémos, créé s’il manque', async () => {
     const { memos, dossier, ouvrirDossier } = await monter();
     expect(await memos.ouvrirDossier()).toEqual({ ok: true });

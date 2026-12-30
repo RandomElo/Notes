@@ -1,30 +1,26 @@
-import { estConflitDOrdre, estFichierDeConflitDePage } from '@notes/core';
-import { Eye, FolderOpen, GitMerge, ListOrdered, RefreshCw } from 'lucide-react';
+import { GitMerge, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/ipc';
 import type { SyncStatus } from '../../../../shared/ipc-contract';
-import { OrderDiff } from './OrderDiff';
 import { libelleDeSync, momentDeSync } from './sync-labels';
 
 interface SyncPanelProps {
   etat: SyncStatus;
   maintenant: number;
   surFermeture: () => void;
-  /** Ouvre l'écran de résolution d'une version en conflit d'une page. */
-  surResolution: (sauvegarde: string) => void;
+  /** Ouvre la fenêtre des conflits sur leur liste. */
+  surResolution: (sauvegarde: null) => void;
 }
 
 const classeBouton = 'bg-texte/10 hover:bg-texte/20 focus-visible:bg-accent/40 rounded px-2 py-1 outline-0 disabled:opacity-50';
 
 /**
  * Détail de la sync, ouvert depuis la barre de statut : dernière
- * synchronisation, versions en conflit gardées à côté, fichiers en souffrance,
+ * synchronisation, conflits à régler, fichiers en souffrance,
  * et un bouton pour synchroniser tout de suite.
  */
 export function SyncPanel({ etat, maintenant, surFermeture, surResolution }: SyncPanelProps) {
   const [lancement, definirLancement] = useState(false);
-  // Sauvegarde d'ordre dont la différence est dépliée.
-  const [differenceOuverte, definirDifferenceOuverte] = useState<string | null>(null);
   const premier = useRef<HTMLButtonElement>(null);
   const fermer = useRef<HTMLButtonElement>(null);
   // « en_cours » ne dure qu'un instant à chaque sync : on affiche les lignes selon le dernier état
@@ -50,7 +46,7 @@ export function SyncPanel({ etat, maintenant, surFermeture, surResolution }: Syn
           {etat.derniereSync !== null && kindAffiche !== 'synchronise' && (
             <p className="text-discret text-xs">Dernière synchronisation réussie {momentDeSync(etat.derniereSync, maintenant)}.</p>
           )}
-          {etat.etat !== 'desactivee' && <p className="text-discret text-xs">Synchronisation automatique toutes les 5 secondes.</p>}
+          {etat.etat !== 'desactivee' && <p className="text-discret text-xs">Synchronisation automatique toutes les 5 secondes, moins souvent si le NAS est lent.</p>}
         </div>
         {etat.etat !== 'desactivee' && (
           <button ref={premier} type="button" onClick={synchroniser} disabled={lancement || etat.etat === 'en_cours'} className={`${classeBouton} flex shrink-0 items-center gap-1.5`}>
@@ -67,77 +63,13 @@ export function SyncPanel({ etat, maintenant, surFermeture, surResolution }: Syn
       )}
 
       {etat.sauvegardes.length > 0 && (
-        <section className="space-y-1.5">
-          <h2 className="font-medium">Versions en conflit</h2>
-          <p className="text-discret text-xs">
-            Ces pages ont été modifiées sur deux appareils en même temps. Rien n'a été perdu : la version de l'autre appareil est gardée à côté de la page. « Résoudre » met les deux versions face à face
-            pour choisir ce que la page garde. Pour l'ordre des sous-pages d'un dossier (.order), « Garder l'ordre actuel » suffit : une sous-page absente de l'ordre s'affiche quand même.
-          </p>
-          <ul className="max-h-80 space-y-1 overflow-y-auto">
-            {etat.sauvegardes.map((chemin) => (
-              <li key={chemin} className="flex flex-wrap items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-mono text-xs" title={chemin}>
-                  {chemin}
-                </span>
-                {estFichierDeConflitDePage(chemin) && (
-                  <button
-                    type="button"
-                    onClick={() => surResolution(chemin)}
-                    className={`${classeBouton} flex shrink-0 items-center gap-1 text-xs`}
-                    aria-label={`Résoudre ${chemin}`}
-                  >
-                    <GitMerge className="size-3.5" aria-hidden="true" />
-                    Résoudre
-                  </button>
-                )}
-                {estConflitDOrdre(chemin) && (
-                  <button
-                    type="button"
-                    onClick={() => definirDifferenceOuverte(differenceOuverte === chemin ? null : chemin)}
-                    aria-expanded={differenceOuverte === chemin}
-                    className={`${classeBouton} flex shrink-0 items-center gap-1 text-xs`}
-                    aria-label={`Voir la différence de ${chemin}`}
-                  >
-                    <Eye className="size-3.5" aria-hidden="true" />
-                    Différence
-                  </button>
-                )}
-                {estConflitDOrdre(chemin) && (
-                  // L'ordre des sous-pages d'un dossier : l'ordre actuel garde toutes les pages qui existent.
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const dernier = etat.sauvegardes.length === 1;
-                      void api
-                        .ecarterConflitDOrdre({ sauvegarde: chemin })
-                        .then(() => api.synchroniserMaintenant())
-                        .then(() => dernier && surFermeture());
-                    }}
-                    className={`${classeBouton} flex shrink-0 items-center gap-1 text-xs`}
-                    aria-label={`Garder l'ordre actuel et écarter ${chemin}`}
-                    title="Garder l'ordre actuel des sous-pages et écarter cette sauvegarde"
-                  >
-                    <ListOrdered className="size-3.5" aria-hidden="true" />
-                    Garder l'ordre actuel
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void api.montrerFichier({ chemin })}
-                  className={`${classeBouton} flex shrink-0 items-center gap-1 text-xs`}
-                  aria-label={`Montrer ${chemin} dans le dossier`}
-                >
-                  <FolderOpen className="size-3.5" aria-hidden="true" />
-                  Montrer
-                </button>
-                {differenceOuverte === chemin && (
-                  <div className="w-full">
-                    <OrderDiff sauvegarde={chemin} />
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
+        <section className="bg-alerte/12 flex items-center gap-3 rounded-md p-2">
+          <TriangleAlert className="text-alerte size-4 shrink-0" aria-hidden="true" />
+          <p className="flex-1">{etat.sauvegardes.length === 1 ? 'Un conflit à régler' : `${etat.sauvegardes.length} conflits à régler`}</p>
+          <button type="button" onClick={() => surResolution(null)} className={`${classeBouton} bg-accent/30 hover:bg-accent/45 flex shrink-0 items-center gap-1.5 text-xs`}>
+            <GitMerge className="size-3.5" aria-hidden="true" />
+            Résoudre
+          </button>
         </section>
       )}
 

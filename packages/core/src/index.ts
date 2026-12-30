@@ -10,6 +10,7 @@ export type { NasSettings, NasSettingsField, NasSettingsValidation, Settings } f
 export { estId, genererId } from './page/id';
 export { longueurMaxTitre, nomDeDossier, nomLibre, titreParDefaut, verifierTitre } from './page/naming';
 export { analyserPage, cheminDuFichierPage, lirePage } from './page/page-file';
+export { nomDuFichierDeConflit } from './page/conflict';
 export { lireLargeursDesTableaux, lireSurcharges } from './page/front-matter';
 export { natureDIcone } from './page/icon';
 export type { PageIcon } from './page/icon';
@@ -24,7 +25,7 @@ export { VaultError } from './vault/context';
 export type { VaultContext, VaultErrorCode } from './vault/context';
 export { enregistrerCorps, enregistrerLargeursDesTableaux, lireContenu, lireCorps } from './vault/content';
 export type { PageContent, SaveRequest, SaveResult } from './vault/content';
-export { comparerOrdres, ecarterConflitDOrdre, estConflitDOrdre, lireConflitDOrdre, estFichierDeConflitDePage, lireConflit, listerConflits, resoudreConflit } from './vault/conflicts';
+export { comparerOrdres, ecarterConflitDOrdre, estConflitDOrdre, lireConflitDOrdre, estFichierDeConflitDePage, lireConflit, listerConflits, prendreConflitDOrdre, resoudreConflit } from './vault/conflicts';
 export type { ConflictVersions, OrderConflict, OrderEntry } from './vault/conflicts';
 export { importer } from './vault/import';
 export { chargerPage, creerPage, deplacerPage, deplacerPages, dupliquerPage, renommerPage, supprimerPageVide } from './vault/operations';
@@ -42,14 +43,14 @@ export { changerConfigDeBase, changerValeurDeBase, estLigneDe, lireBase, renomme
 export type { Base, BaseRow } from './vault/database';
 export { indexerTitres } from './vault/titles-index';
 export type { TitleEntry } from './vault/titles-index';
-export { lireArbre, trouverNoeud } from './vault/tree';
+export { lireArbre, trouverNoeud, trouverPageParId } from './vault/tree';
 export type { TreeNode } from './vault/tree';
 
 export { sousDossierDistant } from './fs/remote-subdir';
 export { RemoteAsLocalFs } from './fs/remote-as-local';
 export { versOctets, versTexte } from './fs/utf8';
 export { estSauvegardeDeConflit } from './sync/conflict';
-export { etatLocalDePage, synchroniser } from './sync/engine';
+export { etatLocalDePage, pagesNonPoussees, synchroniser } from './sync/engine';
 export type { CycleReport, SyncContext } from './sync/engine';
 export type { IndexStore } from './sync/index-store';
 export { PullCache, estCopieDOffice, fichierDuTheme } from './sync/pull-only';
@@ -95,8 +96,10 @@ export {
   dossierDesMemos,
   estFichierAudio,
   listerMemos,
+  marqueDeMemo,
   nomDeMemo,
   pageDesMemos,
+  pagesDesMarques,
   pageDesMemosMasquee,
   titreDeLaPageDesMemos,
   titreDuMemo,

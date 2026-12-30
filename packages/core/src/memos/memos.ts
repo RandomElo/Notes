@@ -1,6 +1,6 @@
 import { joindreChemins, nomDeBase } from '../fs/paths';
 import { decouperPage, assemblerPage } from '../page/front-matter';
-import { cheminDuFichierPage, lirePage, modifierMetaDansTexte } from '../page/page-file';
+import { analyserPage, cheminDuFichierPage, lirePage, modifierMetaDansTexte } from '../page/page-file';
 import { fichierPage } from '../page/types';
 import { VaultError } from '../vault/context';
 import type { VaultContext } from '../vault/context';
@@ -137,4 +137,56 @@ export async function creerPageDeMemo(contexte: VaultContext, memo: Pick<VoiceMe
  */
 export function pageDesMemosMasquee(vus: readonly string[] | null, enAttente: readonly VoiceMemo[]): boolean {
   return vus !== null && enAttente.every((memo) => vus.includes(memo.nom));
+}
+
+/**
+ * Texte provisoire d'une tâche qui attend la transcription de son mémo : la date à la seconde,
+ * comme le nom du fichier audio, qui permet de retrouver l'un depuis l'autre
+ * (docs/spec/memos.md). « 🎤 Mémo vocal du 25/11/2026 à 10:12:33 ».
+ */
+export function marqueDeMemo(date: number): string {
+  const d = new Date(date);
+  const deux = (n: number): string => String(n).padStart(2, '0');
+  return `🎤 Mémo vocal du ${deux(d.getDate())}/${deux(d.getMonth() + 1)}/${d.getFullYear()} à ${deux(d.getHours())}:${deux(d.getMinutes())}:${deux(d.getSeconds())}`;
+}
+
+/** Marge sur la date d'une page avant de l'écarter : les horloges du téléphone et du PC peuvent différer. */
+const margeDesDatesMs = 24 * 60 * 60 * 1000;
+
+/**
+ * Pages qui portent la marque d'un de ces mémos : leur dossier, par nom de mémo. Les pages
+ * sont lues telles quelles sur le disque, la marque est du texte ordinaire. Seules les pages
+ * modifiées depuis le plus ancien de ces mémos sont lues : la marque n'a pas pu être écrite
+ * avant. Un mémo sans marque (enregistré depuis l'accueil) n'est pas dans le résultat.
+ */
+export async function pagesDesMarques(contexte: VaultContext, memos: readonly Pick<VoiceMemo, 'nom' | 'date'>[]): Promise<Map<string, string>> {
+  const { fs } = contexte;
+  const trouvees = new Map<string, string>();
+  if (memos.length === 0) {
+    return trouvees;
+  }
+  const marques = memos.map((memo) => ({ nom: memo.nom, marque: marqueDeMemo(memo.date) }));
+  const seuil = Math.min(...memos.map((memo) => memo.date)) - margeDesDatesMs;
+  const visiter = async (dossier: string): Promise<void> => {
+    const entrees = await fs.lister(dossier);
+    const page = entrees.find((entree) => !entree.estDossier && entree.nom === fichierPage);
+    // La racine n'est pas une page.
+    if (dossier !== '' && page !== undefined && page.modifieLe >= seuil) {
+      const texte = await fs.lireTexte(cheminDuFichierPage(dossier)).catch(() => '');
+      const presentes = marques.filter(({ nom, marque }) => !trouvees.has(nom) && texte.includes(marque));
+      // Une page non importée n'est pas écrite par l'application.
+      if (presentes.length > 0 && analyserPage(texte).meta !== null) {
+        for (const { nom } of presentes) {
+          trouvees.set(nom, dossier);
+        }
+      }
+    }
+    for (const entree of entrees) {
+      if (entree.estDossier && !estIgnore(entree.nom, true)) {
+        await visiter(joindreChemins(dossier, entree.nom));
+      }
+    }
+  };
+  await visiter('');
+  return trouvees;
 }

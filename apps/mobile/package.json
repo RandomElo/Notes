@@ -1,6 +1,6 @@
 {
   "name": "@notes/mobile",
-  "version": "0.27.0",
+  "version": "0.31.2",
   "private": true,
   "type": "module",
   "description": "Compagnon Android de Notes : consultation, retouches, mémos vocaux",

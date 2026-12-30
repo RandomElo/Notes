@@ -33,6 +33,8 @@ export interface MemoView {
 
 export interface MemosState {
   memos: MemoView[];
+  /** Parmi `memos`, ceux dont une tâche porte la marque : écrits depuis la tâche, hors de la liste à transcrire. */
+  deTaches: string[];
   /** La page « Mémos vocaux », null tant qu'aucun mémo n'est arrivé. */
   page: { chemin: string; id: string } | null;
   /** Masquée de l'arborescence sur ce poste. */

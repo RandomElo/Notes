@@ -102,6 +102,22 @@ describe('PageSaver', () => {
     expect(saver.aDesModifications()).toBe(false);
   });
 
+  it('retente au vidage une écriture en cours qui échoue, même l’éditeur détruit', async () => {
+    let finir = (_resultat: PageSaveResult): void => undefined;
+    const { saver, taper, appels } = monter(() => new Promise((resoudre) => (finir = resoudre)));
+    taper('a');
+    await vi.advanceTimersByTimeAsync(800);
+    const vidage = saver.vider();
+    taper('ne doit pas être lu');
+    saver.arreter();
+    finir({ ok: false, erreur: { code: 'interne', message: 'Disque plein.' } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(appels).toEqual([['a', 'départ'], ['a', 'départ']]);
+    finir(reussite);
+    await vidage;
+    expect(saver.base).toBe('a');
+  });
+
   it('ne fait rien au vidage s’il n’y a rien à enregistrer', async () => {
     const { saver, appels } = monter();
     await saver.vider();

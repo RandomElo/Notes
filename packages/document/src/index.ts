@@ -17,6 +17,8 @@ export { calloutDuCurseur, changerIcone as changerIconeDuCallout, changerNature 
 export { imagesLocales, remplacerImages, titreEtCorps } from './import/dropped-markdown';
 export { ressembleAMarkdown } from './import/markdown-text';
 export { avecLargeursDesTableaux, deplacerBordure, largeursDesTableaux, largeursEgales } from './operations/table-widths';
+export { remplacerMarque, retirerMarque } from './operations/memo-marker';
+export { markdownDuBloc, retrouverBloc } from './operations/find-block';
 export { ajouterItemApres, ajouterTache, contenuDeLigne, decalerADroite, decalerAGauche, deplacerItem, modifierTexteDItem, supprimerItem, texteDeLItem } from './operations/list-items';
 export { documentDuCorps, modifierCorps } from './operations/apply';
 export { aplatirLignes, estTableauDeBase, remplacerTableauDeBase, sansTableauDeBase, tableauDeBase, trierLignes, valeurAffichee } from './operations/database-table';

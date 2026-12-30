@@ -17,7 +17,7 @@ function telephone(fichiers: Record<string, string>) {
   const nas = MemoryRemoteFs.depuis(fichiers);
   const local = new MemoryLocalFs();
   const cache = new PullCache({ local, distant: nas, index: new MemoryIndexStore(), cle: 'nas' });
-  const verrous = new LockManager(nas, { appareil: 'telephone', nom: 'téléphone', pid: 0 }, () => instant);
+  const verrous = new LockManager(nas, { appareil: 'telephone', nom: 'téléphone', pid: 0 }, () => instant, async () => undefined);
   let graine = 0;
   const contexte: DirectWriteContext & { octetsAleatoires(taille: number): Uint8Array; cache: MemoryLocalFs } = {
     distant: nas,
@@ -132,7 +132,7 @@ describe('modifierPageSurLeNas', () => {
     const cycle = () => synchroniser({ local: poste, distant: nas, index, cle: 'vault', maintenant: () => instant, appareil: 'poste' });
     await cycle();
     const { contexte } = telephone({});
-    const surLeTelephone = { ...contexte, distant: nas, verrous: new LockManager(nas, { appareil: 'telephone', nom: 'téléphone', pid: 0 }, () => instant) };
+    const surLeTelephone = { ...contexte, distant: nas, verrous: new LockManager(nas, { appareil: 'telephone', nom: 'téléphone', pid: 0 }, () => instant, async () => undefined) };
     await modifierPageSurLeNas(surLeTelephone, 'Courses', { corpsAttendu: null, operation: cocherLait });
     const rapport = await cycle();
     expect(rapport.tires).toEqual(['Courses/page.md']);
@@ -163,7 +163,7 @@ describe('creerPageSurLeNas', () => {
     nas.poser('.order', `${id(2)}\n${id(3)}\n`);
     const lus: string[] = [];
     nas.avantOperation = (operation, chemin) => {
-      if (operation === 'lire') {
+      if (operation === 'lire' && !chemin.endsWith('.lock')) {
         lus.push(chemin);
       }
     };
@@ -184,6 +184,51 @@ describe('creerPageSurLeNas', () => {
     const { contexte } = telephone({});
     await expect(creerPageSurLeNas(contexte, { parent: '', titre: '  ', modeListe: false })).rejects.toMatchObject({ code: 'titre_invalide' });
     await expect(creerPageSurLeNas(contexte, { parent: 'Parti', titre: 'X', modeListe: false })).rejects.toMatchObject({ code: 'introuvable' });
+  });
+
+  it.each([
+    ['après le dossier', 'ecrire', 'Maison/Bricolage/page.md'],
+    ['après page.md', 'ecrire', 'Maison/.lock'],
+    ['avant l’ordre', 'ecrire', 'Maison/.order'],
+    ['après l’ordre', 'supprimer', 'Maison/.lock'],
+  ] as const)('coupée %s puis relancée : une seule page, contenu complet', async (_, operation, chemin) => {
+    const { nas, local, contexte } = telephone({ 'Maison/page.md': page('') });
+    const demande = { parent: 'Maison', titre: 'Bricolage', modeListe: false, corps: 'Vis et chevilles\n', id: '0199a0b0-0000-7000-8000-00000000000a' };
+    nas.avantOperation = (faite, ou) => {
+      if (faite === operation && ou === chemin) {
+        nas.panne = true;
+        throw new RemoteFsError('injoignable', 'Coupure.');
+      }
+    };
+    // Une coupure au moment de rendre le verrou ne fait pas échouer la création.
+    await creerPageSurLeNas(contexte, demande).catch(() => undefined);
+    nas.panne = false;
+    nas.avantOperation = null;
+    const creee = await creerPageSurLeNas(contexte, demande);
+    expect(creee).toEqual({ chemin: 'Maison/Bricolage', id: demande.id, corps: demande.corps });
+    const pages = Object.keys(nas.contenu()).filter((nom) => nom.startsWith('Maison/') && nom.endsWith('/page.md') && nom !== 'Maison/page.md');
+    expect(pages).toEqual(['Maison/Bricolage/page.md']);
+    expect(decouperPage(nas.contenu()['Maison/Bricolage/page.md']!).corps).toBe(demande.corps);
+    expect(nas.contenu()['Maison/.order']).toBe(`${demande.id}\n`);
+    expect(versTexte(await local.lireOctets('Maison/Bricolage/page.md'))).toBe(nas.contenu()['Maison/Bricolage/page.md']);
+  });
+
+  it('reprend la page sans y toucher, même renommée entre-temps', async () => {
+    const id = '0199a0b0-0000-7000-8000-00000000000a';
+    const renommee = `---\nid: ${id}\ntitle: Travaux\n---\nÉcrit sur le PC\n`;
+    const { nas, contexte } = telephone({ 'Travaux/page.md': renommee, '.order': `${id}\n` });
+    const creee = await creerPageSurLeNas(contexte, { parent: '', titre: 'Bricolage', modeListe: false, corps: 'Autre', id });
+    expect(creee).toEqual({ chemin: 'Travaux', id, corps: 'Écrit sur le PC\n' });
+    expect(nas.contenu()['Travaux/page.md']).toBe(renommee);
+    expect(nas.contenu()['Bricolage/page.md']).toBeUndefined();
+  });
+
+  it('laisse l’ordre d’un parent tenu par un autre appareil, la page créée quand même', async () => {
+    const { nas, contexte } = telephone({ 'Maison/page.md': page(''), 'Maison/.order': 'x\n' });
+    nas.poser('Maison/.lock', ecrireVerrou({ appareil: 'poste', nom: 'pc-fixe', pid: 4, heartbeat: instant - 5_000 }));
+    const creee = await creerPageSurLeNas(contexte, { parent: 'Maison', titre: 'Bricolage', modeListe: false });
+    expect(nas.contenu()[`${creee.chemin}/page.md`]).toContain(creee.id);
+    expect(nas.contenu()['Maison/.order']).toBe('x\n');
   });
 
   it('crée une page classique à la racine', async () => {

@@ -2,7 +2,7 @@ import { parse, stringify } from 'yaml';
 import { LocalFsError } from '../fs/local-fs';
 import type { LocalFs } from '../fs/local-fs';
 import { dossierParent, joindreChemins, nomDeBase, verifierCheminRelatif } from '../fs/paths';
-import { RemoteFsError } from '../fs/remote-fs';
+import { RemoteFsError, estErreurDeSession } from '../fs/remote-fs';
 import type { RemoteFs } from '../fs/remote-fs';
 import { versTexte } from '../fs/utf8';
 import { estId } from '../page/id';
@@ -411,17 +411,27 @@ export async function purgerCorbeille(stockage: TrashStorage, maintenant: number
  * retire du poste. Le contenu part d'abord, la description en dernier : sur
  * le NAS, une entrée coupée en route n'est pas complète et sera réécrite au
  * cycle suivant. Rend le nombre d'entrées transférées.
+ *
+ * Avec `surEchec`, une entrée que le NAS refuse (nom interdit par SMB) reste sur le poste, est
+ * signalée, et les autres partent quand même. Une session perdue arrête toujours le transfert.
  */
-export async function transfererCorbeille(fs: LocalFs, distant: RemoteFs): Promise<number> {
+export async function transfererCorbeille(fs: LocalFs, distant: RemoteFs, surEchec?: (entree: string, erreur: unknown) => void): Promise<number> {
   const poste = stockageLocal(fs);
   const nas = stockageDistant(distant);
   let transferees = 0;
   for (const lue of await listerCorbeille(poste)) {
     const dossier = joindreChemins(dossierCorbeille, lue.entree);
-    await copier(poste, joindreChemins(dossier, lue.nom), nas, joindreChemins(dossier, lue.nom));
-    await nas.ecrire(joindreChemins(dossier, fichierMetaCorbeille), await poste.lire(joindreChemins(dossier, fichierMetaCorbeille)));
-    await poste.supprimerTout(dossier);
-    transferees++;
+    try {
+      await copier(poste, joindreChemins(dossier, lue.nom), nas, joindreChemins(dossier, lue.nom));
+      await nas.ecrire(joindreChemins(dossier, fichierMetaCorbeille), await poste.lire(joindreChemins(dossier, fichierMetaCorbeille)));
+      await poste.supprimerTout(dossier);
+      transferees++;
+    } catch (erreur) {
+      if (surEchec === undefined || estErreurDeSession(erreur)) {
+        throw erreur;
+      }
+      surEchec(lue.entree, erreur);
+    }
   }
   return transferees;
 }

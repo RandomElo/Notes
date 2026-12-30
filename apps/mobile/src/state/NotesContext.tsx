@@ -4,16 +4,16 @@ import {
   PullCache,
   RemoteFsError,
   cheminDuFichierPage,
-  creerPageSurLeNas,
   estHoteValide,
   fichierDuTheme,
+  genererId,
   indexerTitres,
   lireArbre,
   modifierPageSurLeNas,
+  nomDeBase,
   sousDossierDistant,
   validerReglagesNas,
   verifierTitre,
-  VaultError,
 } from '@notes/core';
 import type { DirectWriteContext, NasSettings, PageChange, PageLocation, RemoteFs, TitleEntry, TreeNode } from '@notes/core';
 // Le thème seul, pas l'index : il chargerait l'éditeur au lancement.
@@ -26,9 +26,12 @@ import type { SessionSmb } from '../platform/plugins';
 import { versErreurDistante } from '../platform/smb-remote-fs';
 import { avecPageRecente, cleDuCache, fichierDesReglages, lireReglagesDuTelephone, nomDuTelephone, reglagesVides } from './phone-settings';
 import type { PhoneSettings } from './phone-settings';
-import { avecPagesEnAttente, cheminEnAttente, estEnAttente, fichierDesPagesEnAttente, lirePagesEnAttente } from './pending-pages';
-import type { PageEnAttente } from './pending-pages';
+import { avecPagesEnAttente, cheminEnAttente, delaiDeNouvelEssai, envoyerPageEnAttente, estEnAttente, chargerPagesEnAttente, fichierDesPagesEnAttente } from './pending-pages';
+import { garderSiIdentique } from './pages';
+import type { FileDAttente, PageEnAttente } from './pending-pages';
 import { codesBloquants, messageDeRefus } from './sync-status';
+import { JournalDeSecours, messageDeVerrou, messageGardee, rejouerLEntree } from './rescue-journal';
+import type { IssueDuRejeu } from './rescue-journal';
 import { ecrireCopie, fichierDeLArborescence, lireCopie } from './tree-snapshot';
 import type { EtatNas } from './sync-status';
 import { messageDErreur, messageDuResultat, messageHorsReseau } from './writes';
@@ -75,6 +78,14 @@ interface NotesValue {
    * cache a la version du NAS.
    */
   modifierPage(page: string, changement: PageChange): Promise<boolean>;
+  /** Garde une modification du corps dans le journal de secours, avant tout envoi (docs/spec/android.md). */
+  noterModification(page: string, id: string | null, corpsVu: string, corps: string): void;
+  /** Envoie ce que le journal a pour cette page, après les envois d'avant. */
+  envoyerModification(page: string): Promise<void>;
+  /** La version du journal que le NAS n'a pas encore. `enSouffrance` : son envoi n'a pas pu se faire. */
+  modificationEnAttente(page: string): { corps: string; enSouffrance: boolean } | null;
+  /** Augmente quand la version du téléphone est mise à côté : l'écran revient à celle du NAS. */
+  misesDeCote(page: string): number;
   /**
    * Crée une page sur le NAS. Sans NAS, elle attend sur le téléphone et part
    * au retour du NAS (son chemin est alors celui d'une page en attente). Rend
@@ -83,6 +94,10 @@ interface NotesValue {
   creerPage(parent: string, titre: string, modeListe: boolean): Promise<Pick<PageLocation, 'chemin'> | null>;
   /** Le chemin d'une page, celui qu'elle a reçu sur le NAS si elle était en attente. */
   cheminActuel(chemin: string): string;
+  /** Le corps parti avec une page en attente désormais créée, null sinon. */
+  corpsCree(chemin: string): string | null;
+  /** Vrai pendant l'envoi de cette page en attente. */
+  envoiEnCoursDe(chemin: string): boolean;
   /** La page créée sans NAS de ce chemin, telle qu'elle attend (contenu compris), null sinon. */
   pageEnAttente(chemin: string): PageEnAttente | null;
   /** Ce qui est écrit dans une page en attente : gardé sur le téléphone, envoyé avec elle (choix d'Eloi, 2026-10-11). */
@@ -119,8 +134,15 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
   const [arbreDuCache, definirArbre] = useState<TreeNode[]>([]);
   const [pagesEnAttente, definirPagesEnAttente] = useState<PageEnAttente[]>([]);
   const attenteCourante = useRef<PageEnAttente[]>([]);
-  /** Pages en attente créées depuis sur le NAS : leur ancien chemin vers le nouveau, pour l'écran resté ouvert dessus. */
-  const creees = useRef(new Map<string, string>());
+  /** Pages en attente créées depuis sur le NAS, par leur ancien chemin, pour l'écran resté ouvert dessus. */
+  const creees = useRef(new Map<string, { chemin: string; id: string; corps: string }>());
+  /** Les écritures du fichier des pages en attente, une à la fois et dans l'ordre. */
+  const fileDeLAttente = useRef<Promise<unknown>>(Promise.resolve());
+  /** La page en cours d'envoi (sa clé) : la bannière ne dit « Création » que pendant ce temps. */
+  const [cleEnEnvoi, definirCleEnEnvoi] = useState<string | null>(null);
+  const echecsDEnvoi = useRef(0);
+  const [essaisRates, definirEssaisRates] = useState(0);
+  const auPremierPlan = useRef(true);
   const arbre = useMemo(() => avecPagesEnAttente(arbreDuCache, pagesEnAttente), [arbreDuCache, pagesEnAttente]);
   const [theme, definirTheme] = useState<Theme>(themeParDefaut);
   const [etat, definirEtat] = useState<EtatNas>({ genre: 'inconnu' });
@@ -128,6 +150,15 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
   const [versionDuCache, definirVersionDuCache] = useState(0);
   const [avis, definirAvis] = useState<string | null>(null);
   const titres = useMemo(() => indexerTitres(arbre), [arbre]);
+
+  const [, definirVersionDuJournal] = useState(0);
+  const changerLeJournal = useCallback(() => definirVersionDuJournal((version) => version + 1), []);
+  const [journal] = useState(() => new JournalDeSecours(env.fichiers, Date.now, changerLeJournal));
+  /** Pages dont la modification attend depuis un lancement précédent ou un envoi manqué : la bannière le dit. */
+  const enSouffrance = useRef(new Set<string>());
+  const ecartees = useRef(new Map<string, number>());
+  /** Un envoi du journal à la fois : une saisie et une sync ne doivent pas rejouer la même page ensemble. */
+  const fileDesEnvois = useRef<Promise<unknown>>(Promise.resolve());
 
   const reglagesCourants = useRef(reglages);
   const enCours = useRef(false);
@@ -143,13 +174,37 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
     [env],
   );
 
+  const attenteLue = useRef(false);
+  /** Lit le fichier des pages en attente tant que ce n'est pas fait. À appeler dans `fileDeLAttente`. */
+  const lireLAttente = useCallback(async () => {
+    if (attenteLue.current) {
+      return;
+    }
+    const lues = await chargerPagesEnAttente(env.fichiers, Date.now);
+    attenteLue.current = true;
+    // Les pages créées depuis une lecture ratée s'ajoutent à celles du fichier.
+    attenteCourante.current = [...lues.filter((lue) => !attenteCourante.current.some((page) => page.cle === lue.cle)), ...attenteCourante.current];
+    definirPagesEnAttente(attenteCourante.current);
+  }, [env]);
+  const chargerLAttente = useCallback(() => {
+    const lu = fileDeLAttente.current.then(lireLAttente);
+    fileDeLAttente.current = lu.catch(() => undefined);
+    return lu.catch((erreur: unknown) => definirAvis(messageDErreur(erreur)));
+  }, [lireLAttente]);
+
   const enregistrerAttente = useCallback(
-    async (suivantes: PageEnAttente[]) => {
+    (suivantes: PageEnAttente[]) => {
       attenteCourante.current = suivantes;
       definirPagesEnAttente(suivantes);
-      await env.fichiers.ecrire(fichierDesPagesEnAttente, JSON.stringify(suivantes));
+      const ecrit = fileDeLAttente.current.then(async () => {
+        // Jamais d'écriture par-dessus un fichier qui n'a pas pu être lu.
+        await lireLAttente();
+        await env.fichiers.ecrire(fichierDesPagesEnAttente, JSON.stringify(attenteCourante.current));
+      });
+      fileDeLAttente.current = ecrit.catch(() => undefined);
+      return ecrit;
     },
-    [env],
+    [env, lireLAttente],
   );
 
   const nas = reglages.nas;
@@ -183,7 +238,7 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
   /** Relit l'arborescence et le thème depuis le cache. */
   const recharger = useCallback(async () => {
     const lu = await lireArbre(env.local).catch(() => []);
-    definirArbre(lu);
+    definirArbre((avant) => garderSiIdentique(avant, lu));
     const texteDuTheme = await env.local.lireTexte(fichierDuTheme).catch(() => null);
     definirTheme(lireTheme(texteDuTheme).theme);
     definirVersionDuCache((version) => version + 1);
@@ -211,34 +266,44 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
   // envoyerMaintenant est redéfini à chaque rendu ; la file, elle, reste la même.
   }, [ecriture, enregistrerAttente, recharger, env]);
 
+  const compterUnEchec = useCallback(() => {
+    echecsDEnvoi.current += 1;
+    definirEssaisRates((tours) => tours + 1);
+  }, []);
+
   async function envoyerMaintenant(): Promise<void> {
+    await chargerLAttente();
     if (ecriture === null || attenteCourante.current.length === 0) {
       return;
     }
     const octetsAleatoires = (taille: number) => crypto.getRandomValues(new Uint8Array(taille));
-    const ecritPendantLEnvoi: { chemin: string; envoye: string; dernier: string }[] = [];
-    for (const page of [...attenteCourante.current]) {
-      let creee: PageLocation;
-      try {
-        creee = await creerPageSurLeNas({ ...ecriture, octetsAleatoires, cache: env.local }, page);
-      } catch (erreur) {
-        // Parent supprimé ou renommé sur le PC entre-temps : la page va à la racine plutôt que d'être perdue.
-        if (!(erreur instanceof VaultError) || page.parent === '') {
-          throw erreur;
+    const file: FileDAttente = {
+      lire: (cle) => attenteCourante.current.find((page) => page.cle === cle) ?? null,
+      completer: (cle, champs) => enregistrerAttente(attenteCourante.current.map((page) => (page.cle === cle ? { ...page, ...champs } : page))),
+    };
+    try {
+      for (const { cle } of [...attenteCourante.current]) {
+        definirCleEnEnvoi(cle);
+        const envoyee = await envoyerPageEnAttente({ ...ecriture, octetsAleatoires, cache: env.local }, file, cle, recharger);
+        if (envoyee === null) {
+          continue;
         }
-        creee = await creerPageSurLeNas({ ...ecriture, octetsAleatoires, cache: env.local }, { ...page, parent: '' });
+        // D'un seul tenant, sans rien attendre : une frappe vise la page en attente ou la page créée, jamais ni l'une ni l'autre.
+        const { chemin, id, corps, corpsVu } = envoyee;
+        creees.current.set(cheminEnAttente(cle), { chemin, id, corps });
+        const garde = corpsVu === null ? null : journal.noter(chemin, id, corpsVu, corps);
+        const retrait = enregistrerAttente(attenteCourante.current.filter((page) => page.cle !== cle));
+        echecsDEnvoi.current = 0;
+        await Promise.all([garde, retrait]);
+        if (garde !== null) {
+          await envoyerModification(chemin);
+        }
       }
-      creees.current.set(cheminEnAttente(page.cle), creee.chemin);
-      const dernier = attenteCourante.current.find((autre) => autre.cle === page.cle)?.corps ?? page.corps;
-      if (dernier !== page.corps) {
-        ecritPendantLEnvoi.push({ chemin: creee.chemin, envoye: page.corps, dernier });
-      }
-      await enregistrerAttente(attenteCourante.current.filter((autre) => autre.cle !== page.cle));
-    }
-    await recharger();
-    // Ce qui a été tapé pendant la création suit, comme une modification ordinaire.
-    for (const { chemin, envoye, dernier } of ecritPendantLEnvoi) {
-      await modifierPage(chemin, { corpsAttendu: envoye, operation: () => dernier });
+    } catch (erreur) {
+      compterUnEchec();
+      throw erreur;
+    } finally {
+      definirCleEnEnvoi(null);
     }
   }
 
@@ -257,6 +322,7 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
       bloque.current = false;
       const session = await env.connecter(reglagesNas, { hoteTailscale: reglagesCourants.current.hoteTailscale, rouvrir });
       definirVoie(session.parTailscale ? 'tailscale' : 'local');
+      await rejouerLeJournal();
       await envoyerLesPagesEnAttente();
       for (const rappel of abonnesAuNas.current) {
         // Son échec (coupure) ne regarde que lui : la copie des pages le constatera aussi.
@@ -286,21 +352,32 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
     } finally {
       enCours.current = false;
     }
+  // rejouerLeJournal est redéfini à chaque rendu ; il ne dépend que de l'écriture, comme envoyerLesPagesEnAttente.
   }, [cache, env, enregistrerReglages, recharger, envoyerLesPagesEnAttente]);
 
   // Démarrage : réglages, cache, puis une première sync.
   useEffect(() => {
     let annule = false;
     void (async () => {
-      const lus = lireReglagesDuTelephone(await env.fichiers.lire(fichierDesReglages));
+      // Réglages illisibles : on le dit, et rien n'est réécrit de soi-même.
+      let reglagesIllisibles = false;
+      const texteDesReglages = await env.fichiers.lire(fichierDesReglages).catch((erreur: unknown) => {
+        reglagesIllisibles = true;
+        definirAvis(messageDErreur(erreur));
+        return null;
+      });
+      const lus = lireReglagesDuTelephone(texteDesReglages);
       const present = await env.motDePasseEnregistre();
-      const attente = lirePagesEnAttente(await env.fichiers.lire(fichierDesPagesEnAttente));
-      attenteCourante.current = attente;
-      definirPagesEnAttente(attente);
+      // Avant d'afficher quoi que ce soit : une page ouverte montre la version du journal.
+      await journal.charger().catch((erreur: unknown) => definirAvis(messageDErreur(erreur)));
+      for (const { page } of journal.entrees()) {
+        enSouffrance.current.add(page);
+      }
+      await chargerLAttente();
       if (annule) {
         return;
       }
-      if (lus.appareil === null) {
+      if (lus.appareil === null && !reglagesIllisibles) {
         await enregistrerReglages({ ...lus, appareil: crypto.randomUUID() });
       } else {
         reglagesCourants.current = lus;
@@ -308,7 +385,7 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
       }
       definirMotDePasse(present);
       // Lancement rapide : l'arborescence de la dernière fois s'affiche tout de suite, le cache se relit derrière.
-      const copie = lus.nas === null ? null : lireCopie(await env.fichiers.lire(fichierDeLArborescence), cleDuCache(lus.nas));
+      const copie = lus.nas === null ? null : lireCopie(await env.fichiers.lire(fichierDeLArborescence).catch(() => null), cleDuCache(lus.nas));
       if (copie !== null) {
         definirArbre(copie.arbre);
         definirTheme(lireTheme(copie.theme).theme);
@@ -322,27 +399,30 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
     return () => {
       annule = true;
     };
-  }, [env, recharger, enregistrerReglages]);
+  }, [env, recharger, enregistrerReglages, journal]);
 
   // Une sync à l'ouverture, toutes les 30 s au premier plan, au retour au premier plan et quand le réseau revient.
   useEffect(() => {
     if (!pret || !motDePasse || cache === null) {
       return;
     }
-    let auPremierPlan = true;
+    auPremierPlan.current = true;
     void synchroniser();
     const minuterie = setInterval(() => {
-      if (auPremierPlan) {
+      if (auPremierPlan.current) {
         void synchroniser();
       }
     }, intervalleDeSyncMs);
     const desabonner = env.surOccasionDeSync(
       (raison) => {
-        auPremierPlan = true;
+        auPremierPlan.current = true;
+        if (raison === 'reseau') {
+          echecsDEnvoi.current = 0;
+        }
         void synchroniser(false, raison === 'reseau');
       },
       () => {
-        auPremierPlan = false;
+        auPremierPlan.current = false;
       },
     );
     return () => {
@@ -416,8 +496,108 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
     }
   }, []);
 
+  /** Envoie ce que le journal a pour une page, à son tour. Lève l'erreur du NAS : l'entrée reste. */
+  const rejouer = useCallback(
+    (page: string): Promise<IssueDuRejeu> => {
+      const envoi = fileDesEnvois.current.then(async () => {
+        if (journal.entree(page) === null) {
+          return { genre: 'rien' } as const;
+        }
+        // Une page renommée ou déplacée : son entrée attend sous son nouveau chemin.
+        let suivie = page;
+        try {
+          const issue = await rejouerLEntree(await preparerEcriture(), journal, page, (vers) => {
+            suivie = vers;
+            enSouffrance.current.delete(page);
+          });
+          if (issue.genre === 'verrou') {
+            enSouffrance.current.add(suivie);
+            definirAvis(messageDeVerrou(issue.nom));
+          } else {
+            if (journal.entree(suivie) === null) {
+              enSouffrance.current.delete(suivie);
+            }
+            if (issue.genre === 'mise-de-cote') {
+              for (const chemin of new Set([page, suivie])) {
+                ecartees.current.set(chemin, (ecartees.current.get(chemin) ?? 0) + 1);
+              }
+              definirAvis(
+                issue.disparue
+                  ? `Cette page n’est plus sur le NAS : ta version est gardée dans la note « ${nomDeBase(issue.fichier).slice(0, -'.md'.length)} ».`
+                  : 'La page avait changé sur le NAS : ta version est gardée à côté, en conflit.',
+              );
+            } else if (issue.genre === 'sur-le-nas') {
+              definirAvis(null);
+            }
+          }
+          await recharger();
+          changerLeJournal();
+          return issue;
+        } catch (erreur) {
+          enSouffrance.current.add(suivie);
+          changerLeJournal();
+          throw erreur;
+        }
+      });
+      fileDesEnvois.current = envoi.catch(() => undefined);
+      return envoi;
+    },
+    [journal, preparerEcriture, recharger, changerLeJournal],
+  );
+
+  const envoyerModification = useCallback(
+    async (page: string) => {
+      try {
+        await rejouer(page);
+      } catch (erreur) {
+        echecDEcriture(erreur);
+        if (messageDErreur(erreur) === messageHorsReseau) {
+          definirAvis(messageGardee);
+        }
+      }
+    },
+    [rejouer, echecDEcriture],
+  );
+
+  /** Au début d'une sync : une coupure l'arrête, un refus sur une page ne retient pas les autres. */
+  async function rejouerLeJournal(): Promise<void> {
+    // Une lecture ratée au lancement est refaite ici.
+    await journal.charger().catch((erreur: unknown) => definirAvis(messageDErreur(erreur)));
+    for (const { page } of journal.entrees()) {
+      try {
+        await rejouer(page);
+      } catch (erreur) {
+        if (erreur instanceof RemoteFsError && (erreur.code === 'injoignable' || erreur.code === 'non_connecte')) {
+          throw erreur;
+        }
+        definirAvis(messageDErreur(erreur));
+      }
+    }
+  }
+
+  const noterModification = useCallback(
+    (page: string, id: string | null, corpsVu: string, corps: string) => {
+      void journal.noter(page, id, corpsVu, corps).catch((erreur: unknown) => definirAvis(messageDErreur(erreur)));
+    },
+    [journal],
+  );
+
+  const modificationEnAttente = (page: string) => {
+    const entree = journal.entree(page);
+    return entree === null ? null : { corps: entree.corps, enSouffrance: enSouffrance.current.has(page) };
+  };
+
+  const misesDeCote = (page: string) => ecartees.current.get(page) ?? 0;
+
   const modifierPage = useCallback(
     async (page: string, changement: PageChange) => {
+      // Ce qui attend dans le journal part avant toute nouvelle écriture.
+      if (journal.entree(page) !== null) {
+        await envoyerModification(page);
+        if (journal.entree(page) !== null) {
+          return false;
+        }
+      }
       try {
         const contexte = await preparerEcriture();
         const resultat = await modifierPageSurLeNas(contexte, page, changement);
@@ -430,7 +610,7 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
         return false;
       }
     },
-    [preparerEcriture, recharger, echecDEcriture],
+    [preparerEcriture, recharger, echecDEcriture, journal, envoyerModification],
   );
 
   /**
@@ -445,8 +625,11 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
         definirAvis(refus);
         return null;
       }
-      const page: PageEnAttente = { cle: crypto.randomUUID(), parent, titre: titre.trim(), modeListe, creeLe: Date.now(), corps: '' };
-      await enregistrerAttente([...attenteCourante.current, page]);
+      const id = genererId(Date.now(), crypto.getRandomValues(new Uint8Array(10)));
+      const page: PageEnAttente = { cle: crypto.randomUUID(), parent, titre: titre.trim(), modeListe, creeLe: Date.now(), corps: '', id };
+      echecsDEnvoi.current = 0;
+      // Pas écrite sur le téléphone : elle reste en mémoire et part quand même, mais c'est dit.
+      await enregistrerAttente([...attenteCourante.current, page]).catch((erreur: unknown) => definirAvis(messageDErreur(erreur)));
       if (!modifiable) {
         definirAvis('Pas de NAS : la page est gardée sur le téléphone et partira sur le NAS dès qu’il répondra.');
       } else {
@@ -465,9 +648,35 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
     [modifiable, preparerEcriture, envoyerLesPagesEnAttente, echecDEcriture, enregistrerAttente],
   );
 
+  // Une page qui attend repart d'elle-même, sans attendre la sync, tant que l'application est au premier plan.
+  const aDesPagesEnAttente = pagesEnAttente.length > 0;
+  useEffect(() => {
+    if (!pret || !motDePasse || ecriture === null || !aDesPagesEnAttente || cleEnEnvoi !== null) {
+      return;
+    }
+    let minuterie: ReturnType<typeof setTimeout>;
+    const essayer = (): void => {
+      // En arrière-plan ou après un refus du NAS : aucun essai, on regardera plus tard.
+      if (!auPremierPlan.current || document.visibilityState === 'hidden' || bloque.current) {
+        minuterie = setTimeout(essayer, delaiDeNouvelEssai(1));
+        return;
+      }
+      void preparerEcriture().then(
+        // La page partie, la sync remet l'état du NAS à jour (son échec d'envoi est déjà compté).
+        () => envoyerLesPagesEnAttente().then(() => synchroniser(), () => undefined),
+        () => compterUnEchec(),
+      );
+    };
+    minuterie = setTimeout(essayer, delaiDeNouvelEssai(echecsDEnvoi.current));
+    return () => clearTimeout(minuterie);
+  }, [pret, motDePasse, ecriture, aDesPagesEnAttente, cleEnEnvoi, essaisRates, preparerEcriture, envoyerLesPagesEnAttente, synchroniser, compterUnEchec]);
+
+  const envoiEnCoursDe = useCallback((chemin: string) => cleEnEnvoi !== null && cheminEnAttente(cleEnEnvoi) === chemin, [cleEnEnvoi]);
+
   const datesDesPages = useCallback(async () => (cache === null ? new Map<string, number>() : cache.datesDesPages().catch(() => new Map<string, number>())), [cache]);
 
-  const cheminActuel = useCallback((chemin: string) => creees.current.get(chemin) ?? chemin, []);
+  const cheminActuel = useCallback((chemin: string) => creees.current.get(chemin)?.chemin ?? chemin, []);
+  const corpsCree = useCallback((chemin: string) => creees.current.get(chemin)?.corps ?? null, []);
 
   // Lit la file courante, pas l'état : une deuxième modification rapide part de la première.
   const pageEnAttente = useCallback(
@@ -478,9 +687,20 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
 
   const ecrireEnAttente = useCallback(
     async (chemin: string, corps: string) => {
-      await enregistrerAttente(attenteCourante.current.map((page) => (cheminEnAttente(page.cle) === chemin ? { ...page, corps } : page)));
+      if (attenteCourante.current.some((page) => cheminEnAttente(page.cle) === chemin)) {
+        await enregistrerAttente(attenteCourante.current.map((page) => (cheminEnAttente(page.cle) === chemin ? { ...page, corps } : page)));
+        return;
+      }
+      // La page vient de partir : la frappe qui visait son ancien chemin suit la page créée.
+      const creee = creees.current.get(chemin);
+      if (creee === undefined) {
+        return;
+      }
+      creees.current.set(chemin, { ...creee, corps });
+      noterModification(creee.chemin, creee.id, creee.corps, corps);
+      await envoyerModification(creee.chemin);
     },
-    [enregistrerAttente],
+    [enregistrerAttente, noterModification, envoyerModification],
   );
 
   const relireLaPage = useCallback(
@@ -501,9 +721,18 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
     [env, recharger],
   );
 
+  /** La page à verrouiller : un chemin d'attente devient celui de la page une fois créée ; null tant qu'elle attend. */
+  const aVerrouiller = useCallback((page: string) => {
+    if (!estEnAttente(page)) {
+      return page;
+    }
+    return attenteCourante.current.some((autre) => cheminEnAttente(autre.cle) === page) ? null : (creees.current.get(page)?.chemin ?? null);
+  }, []);
+
   const commencerSaisie = useCallback(
-    async (page: string) => {
-      if (estEnAttente(page)) {
+    async (demandee: string) => {
+      const page = aVerrouiller(demandee);
+      if (page === null) {
         return true;
       }
       try {
@@ -522,18 +751,19 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
         return false;
       }
     },
-    [preparerEcriture, echecDEcriture, relireLaPage],
+    [preparerEcriture, echecDEcriture, relireLaPage, aVerrouiller],
   );
 
   const finirSaisie = useCallback(
-    async (page: string) => {
-      if (estEnAttente(page)) {
+    async (demandee: string) => {
+      const page = aVerrouiller(demandee);
+      if (page === null) {
         return;
       }
       // Un verrou qu'on ne peut pas retirer (coupure) périme seul en 90 s.
       await ecriture?.verrous.relacher(page).catch(() => undefined);
     },
-    [ecriture],
+    [ecriture, aVerrouiller],
   );
 
   // Pendant une saisie, le verrou donne signe de vie ; tout est relâché si l'application se ferme.
@@ -571,8 +801,14 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
     datesDesPages,
     modifiable,
     modifierPage,
+    noterModification,
+    envoyerModification,
+    modificationEnAttente,
+    misesDeCote,
     creerPage,
     cheminActuel,
+    corpsCree,
+    envoiEnCoursDe,
     pageEnAttente,
     ecrireEnAttente,
     commencerSaisie,

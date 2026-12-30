@@ -17,16 +17,21 @@ class FausseConnexion extends MemoryRemoteFs {
   fermetures = 0;
   /** Tant qu'elle n'est pas résolue, lister ne répond pas : un NAS qui ne répond plus. */
   silence: Promise<void> | null = null;
+  /** Appelé à chaque liste du dossier des notes, une fois par relevé. */
+  auReleve: () => void = () => undefined;
   fermer(): void {
     this.fermetures++;
   }
   override async lister(chemin: string) {
     await this.silence;
+    if (chemin === 'Notes') {
+      this.auReleve();
+    }
     return super.lister(chemin);
   }
 }
 
-async function monter(options: { reglagesNas?: boolean; motDePasse?: string | null } = {}) {
+async function monter(options: { reglagesNas?: boolean; motDePasse?: string | null; maintenant?: () => number; intervalleMs?: number } = {}) {
   const dossier = await mkdtemp(join(tmpdir(), 'notes-sync-'));
   const reglages = new SettingsStore(join(dossier, 'settings.json'));
   await reglages.ecrire({ nas: options.reglagesNas === false ? null : nas, vaultLocal: '/srv/notes', appareil: null, ia: reglagesIaParDefaut, memosMasques: null });
@@ -46,6 +51,8 @@ async function monter(options: { reglagesNas?: boolean; motDePasse?: string | nu
     appareil: identiteDuPoste(reglages),
     surEtat: (etat) => etats.push(etat),
     delaiApresModificationMs: 20,
+    ...(options.maintenant === undefined ? {} : { maintenant: options.maintenant }),
+    ...(options.intervalleMs === undefined ? {} : { intervalleMs: options.intervalleMs }),
   });
   return { dossier, reglages, local, partage, connexions, etats, sync };
 }
@@ -80,6 +87,44 @@ describe('SyncScheduler', () => {
     const { sync, connexions } = await monter();
     await Promise.all([sync.synchroniser(), sync.etatVerrou('Alpha'), sync.prendreVerrou('Alpha', false)]);
     expect(connexions).toHaveLength(1);
+  });
+
+  it('garde sur le poste une entrée de corbeille que le NAS refuse, le dit et finit le cycle', async () => {
+    const { sync, partage, local } = await monter();
+    const entree = async (nom: string) => {
+      const dossier = `.trash/2026-10-03T12-00-00-000Z ${nom}`;
+      await local.creerDossier(`${dossier}/${nom}`);
+      await local.ecrireTexte(`${dossier}/${nom}/page.md`, `${nom}\n`);
+      await local.ecrireTexte(`${dossier}/.trashmeta.yaml`, `kind: page\nname: ${nom}\npath: ${nom}\ndeleted: "${new Date().toISOString()}"\n`);
+    };
+    await entree('Refusee');
+    await entree('Bonne');
+    await sync.prendreVerrou('Alpha', false);
+    partage.echouerSur = (operation, chemin) => operation === 'ecrire' && chemin.endsWith('/Refusee/page.md');
+    await sync.quitterPage('Alpha');
+
+    expect(sync.etat().etat).toBe('en_attente');
+    expect(sync.etat().erreurs).toEqual([{ chemin: '.trash/2026-10-03T12-00-00-000Z Refusee', message: expect.any(String) }]);
+    expect(Object.keys(local.contenu()).filter((chemin) => chemin.startsWith('.trash/'))).toHaveLength(2);
+    expect(partage.contenu()['Notes/.trash/2026-10-03T12-00-00-000Z Bonne/Bonne/page.md']).toBe('Bonne\n');
+    // L'entretien des verrous a eu lieu : la page est sur le NAS, son verrou est rendu.
+    expect(partage.contenu()['Notes/Alpha/.lock']).toBeUndefined();
+    expect(partage.fermetures).toBe(0);
+  });
+
+  it('ferme la session quand le NAS tombe pendant le transfert de la corbeille', async () => {
+    const { sync, partage, local } = await monter();
+    await local.creerDossier('.trash/2026-10-03T12-00-00-000Z X/X');
+    await local.ecrireTexte('.trash/2026-10-03T12-00-00-000Z X/.trashmeta.yaml', 'kind: page\nname: X\npath: X\ndeleted: "2026-10-03T12:00:00.000Z"\n');
+    partage.echouerSur = (_operation, chemin) => {
+      if (chemin.includes('.trash/')) {
+        throw new RemoteFsError('injoignable', 'coupé');
+      }
+      return false;
+    };
+    await sync.synchroniser();
+    expect(sync.etat().etat).toBe('injoignable');
+    expect(partage.fermetures).toBe(1);
   });
 
   it('montre le NAS injoignable, puis reprend', async () => {
@@ -184,6 +229,44 @@ describe('SyncScheduler', () => {
     sync.signalerModificationLocale();
     sync.signalerModificationLocale();
     await vi.waitFor(() => expect(partage.contenu()['Notes/Alpha/page.md']).toBe('modifiée\n'));
+  });
+
+  it.each([
+    { releveMs: 2_000, attenteMs: 10_000 },
+    { releveMs: 10_000, attenteMs: 30_000 },
+  ])('espace le cycle périodique quand le relevé du NAS prend $releveMs ms', async ({ releveMs, attenteMs }) => {
+    const depart = Date.parse('2026-12-20T12:00:00Z');
+    let horloge = depart;
+    const { sync, partage, local, etats } = await monter({ maintenant: () => horloge, intervalleMs: 5 });
+    partage.auReleve = () => (horloge += releveMs);
+    const cycles = () => etats.filter((etat) => etat.etat === 'en_cours').length;
+    const patienter = () => new Promise((resoudre) => setTimeout(resoudre, 40));
+    sync.demarrer();
+    await vi.waitFor(() => expect(sync.etat().etat).toBe('synchronise'));
+
+    horloge = Math.max(horloge, depart + attenteMs - 1);
+    await patienter();
+    expect(cycles()).toBe(1);
+
+    horloge = Math.max(horloge, depart + attenteMs);
+    await vi.waitFor(() => expect(cycles()).toBeGreaterThan(1));
+
+    // Une modification du poste n'attend pas.
+    await local.ecrireTexte('Alpha/page.md', 'sans attendre\n');
+    sync.signalerModificationLocale();
+    await vi.waitFor(() => expect(partage.contenu()['Notes/Alpha/page.md']).toBe('sans attendre\n'));
+    await sync.arreter();
+  });
+
+  it('n’espace pas les cycles tant qu’un verrou est tenu', async () => {
+    let horloge = Date.parse('2026-12-20T12:00:00Z');
+    const { sync, partage, etats } = await monter({ maintenant: () => horloge, intervalleMs: 5 });
+    await sync.prendreVerrou('Alpha', false);
+    partage.auReleve = () => (horloge += 6_000);
+    sync.demarrer();
+    // L'horloge n'avance qu'avec les relevés : avec l'espacement, il n'y aurait qu'un cycle.
+    await vi.waitFor(() => expect(etats.filter((etat) => etat.etat === 'en_cours').length).toBeGreaterThan(1));
+    await sync.arreter();
   });
 
   it('relance un cycle demandé pendant qu’un autre tourne', async () => {

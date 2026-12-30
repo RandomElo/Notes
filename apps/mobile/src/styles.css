@@ -83,3 +83,12 @@ body {
   min-width: 4em;
   overflow-wrap: normal;
 }
+
+/* Recherche dans la page (docs/spec/android.md) : passages trouvés, et celui en cours plus fort. */
+::highlight(recherche-page) {
+  background-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+::highlight(recherche-page-courante) {
+  background-color: color-mix(in srgb, var(--color-alerte) 60%, transparent);
+}

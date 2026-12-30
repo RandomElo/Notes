@@ -7,8 +7,8 @@ import { assemblerPage, decouperPage } from '../page/front-matter';
 import type { FrontMatterChanges } from '../page/front-matter';
 import type { LocalFs } from '../fs/local-fs';
 import { genererId } from '../page/id';
-import { nomDeDossier, nomLibre, verifierTitre } from '../page/naming';
-import { cheminDuFichierPage, modifierMetaDansTexte, texteDePageNeuve } from '../page/page-file';
+import { cleDeNom, longueurMaxNom, nomDeDossier, nomLibre, verifierTitre } from '../page/naming';
+import { analyserPage, cheminDuFichierPage, modifierMetaDansTexte, texteDePageNeuve } from '../page/page-file';
 import { VaultError } from '../vault/context';
 import { idsDesEnfants } from '../vault/operations';
 import type { PageLocation } from '../vault/operations';
@@ -128,11 +128,16 @@ export async function modifierPageSurLeNas(contexte: DirectWriteContext, page: s
  * le cache, qui les a toutes, au lieu d'ouvrir chacune sur le NAS. `corps` :
  * ce qui a été écrit dans la page pendant qu'elle attendait le NAS sur le
  * téléphone (choix d'Eloi, 2026-10-11).
+ *
+ * `id` : identifiant tiré à l'avance. L'appel peut alors être refait après une
+ * coupure sans doublon : une page de cet identifiant sous le parent est
+ * reprise telle qu'elle est, et un dossier resté sans `page.md` est terminé.
+ * Rend aussi le corps que la page a sur le NAS.
  */
 export async function creerPageSurLeNas(
   contexte: DirectWriteContext & { octetsAleatoires(taille: number): Uint8Array; cache: LocalFs },
-  demande: { parent: string; titre: string; modeListe: boolean; corps?: string },
-): Promise<PageLocation> {
+  demande: { parent: string; titre: string; modeListe: boolean; corps?: string; id?: string },
+): Promise<PageLocation & { corps: string }> {
   const { distant } = contexte;
   const refus = verifierTitre(demande.titre);
   if (refus !== null) {
@@ -142,21 +147,108 @@ export async function creerPageSurLeNas(
   if (demande.parent !== '' && (await distant.infos(cheminDuFichierPage(demande.parent))) === null) {
     throw new VaultError('introuvable', `Page parente introuvable : ${demande.parent}`);
   }
-  const noms = (await distant.lister(demande.parent)).map((entree) => entree.nom);
-  const ordreDuNas = noms.includes(fichierOrdre) ? await lireOrdre(new RemoteAsLocalFs(distant), demande.parent) : [];
-  const ordreDuCache = await idsDesEnfants(contexte.cache, demande.parent).catch(() => []);
-  const id = genererId(contexte.maintenant(), contexte.octetsAleatoires(10));
-  const date = new Date(contexte.maintenant()).toISOString();
-  const chemin = joindreChemins(demande.parent, nomLibre(nomDeDossier(titre), noms));
-  const neuve = texteDePageNeuve({ id, titre, creeLe: date, modifieLe: date }, demande.corps ?? '');
-  const page = versOctets(demande.modeListe ? modifierMetaDansTexte(neuve, { mode: 'todo' }) : neuve);
-  const ids = [...ordreDuNas, ...ordreDuCache.filter((autre) => !ordreDuNas.includes(autre)), id];
-  const ordre = versOctets(`${ids.join('\n')}\n`);
+  const entrees = await distant.lister(demande.parent);
+  const homonymes = entrees.filter((entree) => entree.estDossier && estHomonyme(entree.nom, nomDeDossier(titre))).map((entree) => entree.nom);
+  const reprise = demande.id === undefined ? null : await chercherLaPage(distant, demande.parent, entrees, homonymes, demande.id);
+  const id = demande.id ?? genererId(contexte.maintenant(), contexte.octetsAleatoires(10));
 
-  await distant.creerDossier(chemin);
-  await distant.ecrire(cheminDuFichierPage(chemin), page);
-  await distant.ecrire(joindreChemins(demande.parent, fichierOrdre), ordre);
+  let chemin: string;
+  let page: Uint8Array;
+  if (reprise !== null) {
+    ({ chemin, octets: page } = reprise);
+  } else {
+    const abandonne = demande.id === undefined ? null : await dossierInacheve(distant, demande.parent, homonymes);
+    chemin = joindreChemins(demande.parent, abandonne ?? nomLibre(nomDeDossier(titre), entrees.map((entree) => entree.nom)));
+    const date = new Date(contexte.maintenant()).toISOString();
+    const neuve = texteDePageNeuve({ id, titre, creeLe: date, modifieLe: date }, demande.corps ?? '');
+    page = versOctets(demande.modeListe ? modifierMetaDansTexte(neuve, { mode: 'todo' }) : neuve);
+    await distant.creerDossier(chemin);
+    await distant.ecrire(cheminDuFichierPage(chemin), page);
+  }
+  const ordre = await ajouterALOrdre(contexte, demande.parent, id);
   await contexte.copierDansLeCache(cheminDuFichierPage(chemin), page);
-  await contexte.copierDansLeCache(joindreChemins(demande.parent, fichierOrdre), ordre);
-  return { chemin, id };
+  if (ordre !== null) {
+    await contexte.copierDansLeCache(joindreChemins(demande.parent, fichierOrdre), ordre);
+  }
+  return { chemin, id, corps: analyserPage(versTexte(page)).corps };
+}
+
+/** « Nom », « Nom 2 », « Nom 3 »... : les noms qu'une création a pu donner au dossier (`nomLibre`). */
+function estHomonyme(nom: string, voulu: string): boolean {
+  if (cleDeNom(nom) === cleDeNom(voulu)) {
+    return true;
+  }
+  const sansNumero = nom.replace(/ \d+$/, '');
+  if (sansNumero === nom) {
+    return false;
+  }
+  // Un nom trop long est raccourci pour laisser la place au numéro.
+  return cleDeNom(sansNumero) === cleDeNom(voulu) || ([...nom].length >= longueurMaxNom - 1 && cleDeNom(voulu).startsWith(cleDeNom(sansNumero)));
+}
+
+/**
+ * La page de cet identifiant déjà créée sous le parent. Les dossiers au nom
+ * attendu d'abord ; tous les autres seulement si l'ordre du parent la connaît
+ * (renommée entre-temps).
+ */
+async function chercherLaPage(distant: RemoteFs, parent: string, entrees: readonly { nom: string; estDossier: boolean }[], homonymes: string[], id: string): Promise<{ chemin: string; octets: Uint8Array } | null> {
+  const parmi = async (noms: string[]) => {
+    for (const nom of noms) {
+      const chemin = joindreChemins(parent, nom);
+      if ((await distant.infos(cheminDuFichierPage(chemin))) === null) {
+        continue;
+      }
+      const octets = await distant.lire(cheminDuFichierPage(chemin));
+      if (analyserPage(versTexte(octets)).meta?.id === id) {
+        return { chemin, octets };
+      }
+    }
+    return null;
+  };
+  const trouvee = await parmi(homonymes);
+  if (trouvee !== null || !entrees.some((entree) => entree.nom === fichierOrdre) || !(await lireOrdre(new RemoteAsLocalFs(distant), parent)).includes(id)) {
+    return trouvee;
+  }
+  return parmi(entrees.filter((entree) => entree.estDossier && !homonymes.includes(entree.nom)).map((entree) => entree.nom));
+}
+
+/** Un dossier au nom attendu, resté vide (ou avec le seul fichier temporaire d'une écriture coupée). */
+async function dossierInacheve(distant: RemoteFs, parent: string, homonymes: string[]): Promise<string | null> {
+  for (const nom of homonymes) {
+    const contenu = await distant.lister(joindreChemins(parent, nom));
+    if (contenu.every((entree) => !entree.estDossier && entree.nom.startsWith('.') && entree.nom.endsWith('.tmp'))) {
+      return nom;
+    }
+  }
+  return null;
+}
+
+/**
+ * Met la page en dernier dans l'ordre du parent, sous le verrou du parent. Un
+ * parent tenu par un autre appareil garde son ordre : la page existe quand
+ * même, null.
+ */
+async function ajouterALOrdre(contexte: DirectWriteContext & { cache: LocalFs }, parent: string, id: string): Promise<Uint8Array | null> {
+  const { distant, verrous } = contexte;
+  const dejaTenu = verrous.pagesTenues().includes(parent);
+  if (!dejaTenu && !(await verrous.prendre(parent)).ok) {
+    return null;
+  }
+  try {
+    const fichier = joindreChemins(parent, fichierOrdre);
+    const present = (await distant.infos(fichier)) !== null;
+    const ordreDuNas = present ? await lireOrdre(new RemoteAsLocalFs(distant), parent) : [];
+    if (ordreDuNas.includes(id)) {
+      return await distant.lire(fichier);
+    }
+    const ordreDuCache = await idsDesEnfants(contexte.cache, parent).catch(() => []);
+    const ids = [...ordreDuNas, ...ordreDuCache.filter((autre) => autre !== id && !ordreDuNas.includes(autre)), id];
+    const ordre = versOctets(`${ids.join('\n')}\n`);
+    await distant.ecrire(fichier, ordre);
+    return ordre;
+  } finally {
+    if (!dejaTenu) {
+      await verrous.relacher(parent).catch(() => undefined);
+    }
+  }
 }

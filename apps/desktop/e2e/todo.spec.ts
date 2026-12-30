@@ -33,7 +33,7 @@ test('passer une page en mode liste en fait une seule liste, prête à écrire ;
   // Le menu « ⋮ » propose maintenant de quitter le mode ; Échap le ferme et rend le focus à son bouton.
   await page.getByRole('button', { name: 'Actions de la page' }).click();
   await expect(page.getByRole('menuitem', { name: 'Sommaire de la page' })).toBeFocused();
-  await expect(page.getByRole('menuitem')).toHaveText(['Sommaire de la page', 'Quitter le mode liste', 'Passer en base de données', 'Fonctions IA', 'Exporter la page']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Sommaire de la page', 'Quitter le mode liste', 'Passer en base de données', 'Fonctions IA', 'Copier le chemin', 'Exporter la page']);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Actions de la page' })).toBeFocused();

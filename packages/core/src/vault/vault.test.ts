@@ -206,6 +206,21 @@ describe('supprimerPageVide', () => {
     expect(fs.ecritures).toBe(0);
   });
 
+  it('refuse une page au corps vide qui a des valeurs de base, d’autres réglages ou un fichier caché', async () => {
+    const enTete = (ajout: string) => page('1', 'Sans titre').replace('\n---\n', `\n${ajout}\n---\n`);
+    const fs = MemoryLocalFs.depuis({
+      'Ligne/page.md': enTete('props:\n  État: Fait'),
+      'Base/page.md': enTete('mode: base'),
+      'Icone/page.md': enTete('icon: 📌'),
+      'Cache/page.md': page('2', 'Sans titre'),
+      'Cache/.order.conflit-2026-01-01': 'x\n',
+    });
+    for (const chemin of ['Ligne', 'Base', 'Icone', 'Cache']) {
+      await expect(supprimerPageVide(contexteDeTest(fs), chemin)).rejects.toMatchObject({ code: 'page_non_vide' });
+    }
+    expect(fs.ecritures).toBe(0);
+  });
+
   it('accepte un corps fait seulement de lignes vides', async () => {
     const fs = MemoryLocalFs.depuis({ 'Vide/page.md': page('1', 'Sans titre', '\n\n') });
     await supprimerPageVide(contexteDeTest(fs), 'Vide');

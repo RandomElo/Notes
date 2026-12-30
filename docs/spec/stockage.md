@@ -74,6 +74,6 @@ Le corps suit la même règle, bloc par bloc. À la lecture, chaque bloc de prem
 
 Ce que Markdown ne sait pas écrire n'est pas enregistré : les paragraphes vides et les espaces en début de paragraphe.
 
-Si le fichier a changé sur le disque depuis sa lecture (autre outil, sync) alors que la page est en cours de modification, sa version est d'abord gardée à côté, dans `page.conflit-[date].md`, puis la page est enregistrée. Sans modification en cours, la page ouverte est simplement rechargée.
+Si le fichier a changé sur le disque depuis sa lecture (autre outil, sync) alors que la page est en cours de modification, sa version est d'abord gardée à côté, dans `page.conflit-[date].md`, puis la page est enregistrée. Sans modification en cours, la page ouverte est simplement rechargée. Ctrl+Z ne revient pas en deçà de ce rechargement : il ne peut pas défaire la version reçue.
 
 

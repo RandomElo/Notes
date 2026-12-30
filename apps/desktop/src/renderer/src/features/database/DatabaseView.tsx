@@ -417,12 +417,16 @@ export function DatabaseView({ chemin, signatureDesLignes, etats, lectureSeule, 
         const texte = description === null ? '' : (ligne.valeurs[description] ?? '');
         if (texte !== '') {
           const lu = await api.lirePage({ chemin: page });
-          if (lu.ok) {
-            await api.enregistrerPage({
-              chemin: page,
-              corps: corpsDuTexte(texte),
-              corpsDeBase: lu.corps,
-            });
+          if (!lu.ok) {
+            throw new Error(lu.erreur.message);
+          }
+          const enregistree = await api.enregistrerPage({
+            chemin: page,
+            corps: corpsDuTexte(texte),
+            corpsDeBase: lu.corps,
+          });
+          if (!enregistree.ok) {
+            throw new Error(enregistree.erreur.message);
           }
         }
         await creer(ligne.enfants, page);
@@ -435,13 +439,13 @@ export function DatabaseView({ chemin, signatureDesLignes, etats, lectureSeule, 
       return `Conversion interrompue : ${probleme instanceof Error ? probleme.message : String(probleme)} Les pages déjà créées restent ; la base est toujours sans pages.`;
     }
     const { lignes: _lignes, ...sansMode } = config;
-    await changerConfig({
+    const changee = await changerConfig({
       ...sansMode,
       champs: config.champs.filter((champ) => champ.nom !== description),
       repliees: [],
     });
     surArbreModifie();
-    return null;
+    return changee ? null : 'Les pages sont créées, mais la base n’a pas changé de mode.';
   };
 
   /** Retire un champ. Sans pages, ses valeurs n'ont pas d'autre place que le tableau : on demande avant de les effacer. */

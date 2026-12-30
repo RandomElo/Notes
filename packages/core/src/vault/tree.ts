@@ -1,9 +1,9 @@
 import { joindreChemins, verifierCheminRelatif } from '../fs/paths';
-import type { LocalFs } from '../fs/local-fs';
+import type { LocalEntry, LocalFs } from '../fs/local-fs';
 import { estFichierDeConflit } from '../page/conflict';
 import { analyserPage } from '../page/page-file';
 import { fichierPage } from '../page/types';
-import type { PageMode, PageRole } from '../page/types';
+import type { PageMeta, PageMode, PageRole } from '../page/types';
 import { lireOrdre } from './order';
 
 /**
@@ -31,6 +31,41 @@ export interface TreeNode {
 
 const dossierAssets = 'assets';
 const comparateur = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
+
+/**
+ * Une page écrite depuis moins longtemps que cela n'est pas retenue : une seconde écriture de même taille pourrait
+ * garder la même date (précision du système de fichiers), et l'ancien titre resterait affiché.
+ */
+const ageMinimalPourRetenirMs = 2_000;
+
+interface EnTeteRetenu {
+  modifieLe: number;
+  taille: number;
+  meta: PageMeta | null;
+}
+
+/** En-têtes déjà lus, par accès au disque puis par chemin. Pour l'affichage de l'arbre : rien n'est écrit à partir d'eux. */
+const enTetesRetenus = new WeakMap<LocalFs, Map<string, EnTeteRetenu>>();
+
+/** L'en-tête d'un page.md, relu seulement si sa date ou sa taille a changé. */
+async function metaDeLaPage(fs: LocalFs, chemin: string, infos: LocalEntry): Promise<PageMeta | null> {
+  let retenus = enTetesRetenus.get(fs);
+  if (retenus === undefined) {
+    retenus = new Map();
+    enTetesRetenus.set(fs, retenus);
+  }
+  const connu = retenus.get(chemin);
+  if (connu !== undefined && connu.modifieLe === infos.modifieLe && connu.taille === infos.taille) {
+    return connu.meta;
+  }
+  const { meta } = analyserPage(await fs.lireTexte(chemin));
+  if (Date.now() - infos.modifieLe >= ageMinimalPourRetenirMs) {
+    retenus.set(chemin, { modifieLe: infos.modifieLe, taille: infos.taille, meta });
+  } else {
+    retenus.delete(chemin);
+  }
+  return meta;
+}
 
 /** Ce qui ne fait jamais partie de l'arborescence. */
 export function estIgnore(nom: string, estDossier: boolean): boolean {
@@ -73,11 +108,12 @@ export async function lireEnfants(fs: LocalFs, dossier: string): Promise<TreeNod
 async function lireDossier(fs: LocalFs, chemin: string, nom: string): Promise<TreeNode | null> {
   const enfants = await lireEnfants(fs, chemin);
   const cheminPage = joindreChemins(chemin, fichierPage);
-  if ((await fs.infos(cheminPage)) === null) {
+  const infos = await fs.infos(cheminPage);
+  if (infos === null) {
     // Un dossier sans note dedans n'a rien à faire dans l'arborescence.
     return enfants.length === 0 ? null : noeudNonImporte(chemin, 'dossier', nom, enfants);
   }
-  const { meta } = analyserPage(await fs.lireTexte(cheminPage));
+  const meta = await metaDeLaPage(fs, cheminPage, infos);
   if (meta === null) {
     return noeudNonImporte(chemin, 'page', nom, enfants);
   }
@@ -118,6 +154,35 @@ export function ordonner<T extends Pick<TreeNode, 'id' | 'titre' | 'chemin'>>(no
     }
     return comparateur.compare(a.titre, b.titre) || comparateur.compare(a.chemin, b.chemin);
   });
+}
+
+/**
+ * Le dossier de la page qui a cet identifiant, ou null. Lit les dossiers un à
+ * un et s'arrête à la première trouvée, `dAbord` en premier : une page renommée
+ * reste parmi ses sœurs.
+ */
+export async function trouverPageParId(fs: LocalFs, id: string, dAbord = ''): Promise<string | null> {
+  const dossiers = [...new Set([dAbord, ''])];
+  const vus = new Set<string>();
+  // La liste grandit pendant le parcours.
+  for (const dossier of dossiers) {
+    if (vus.has(dossier) || (dossier !== '' && (await fs.infos(dossier))?.estDossier !== true)) {
+      continue;
+    }
+    vus.add(dossier);
+    for (const entree of await fs.lister(dossier)) {
+      if (!entree.estDossier || estIgnore(entree.nom, true)) {
+        continue;
+      }
+      const chemin = joindreChemins(dossier, entree.nom);
+      const cheminPage = joindreChemins(chemin, fichierPage);
+      if ((await fs.infos(cheminPage)) !== null && analyserPage(await fs.lireTexte(cheminPage)).meta?.id === id) {
+        return chemin;
+      }
+      dossiers.push(chemin);
+    }
+  }
+  return null;
 }
 
 /** Cherche un élément par son chemin dans un arbre déjà lu. */

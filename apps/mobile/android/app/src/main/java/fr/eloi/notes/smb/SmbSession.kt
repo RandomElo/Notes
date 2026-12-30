@@ -95,14 +95,7 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
     }
 
     private fun ouvrir(nouveaux: ReglagesSmb, hote: String, parTailscale: Boolean, verifierIdentite: Boolean, motDePasse: CharArray): EtatSession {
-        val config = SmbConfig.builder()
-            .withDialects(SMB2Dialect.SMB_3_1_1)
-            .withSigningRequired(true)
-            .withEncryptData(true)
-            .withTimeout(15, TimeUnit.SECONDS)
-            .withSoTimeout(20, TimeUnit.SECONDS)
-            .build()
-        val nouveauClient = SMBClient(config)
+        val nouveauClient = SMBClient(configuration())
         try {
             val nouvelleConnexion = nouveauClient.connect(hote)
             val dialecte = nouvelleConnexion.negotiatedProtocol.dialect
@@ -211,6 +204,15 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
     companion object {
         private val aleatoire = SecureRandom()
 
+        /** Règle 10 : SMB 3.1.1 seul, signature exigée, chiffrement imposé par le client. */
+        internal fun configuration(): SmbConfig = SmbConfig.builder()
+            .withDialects(SMB2Dialect.SMB_3_1_1)
+            .withSigningRequired(true)
+            .withEncryptData(true)
+            .withTimeout(15, TimeUnit.SECONDS)
+            .withSoTimeout(20, TimeUnit.SECONDS)
+            .build()
+
         /**
          * Cherche l'entrée dans la liste de son dossier plutôt que d'ouvrir le
          * fichier : une ouverture pour lire les attributs a mis 15 s sur Samba,
@@ -245,9 +247,7 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
 
         /** Écrit dans un fichier temporaire du même dossier, puis le renomme : l'autre appareil ne lit jamais un fichier à moitié écrit (docs/spec/sync.md). */
         fun ecrire(disque: DiskShare, chemin: String, contenu: ByteArray) {
-            val dossier = chemin.substringBeforeLast('/', "")
-            val nom = chemin.substringAfterLast('/')
-            val temporaire = (if (dossier.isEmpty()) "" else "$dossier/") + ".$nom.${aleatoire.nextInt(Int.MAX_VALUE).toString(16)}.tmp"
+            val temporaire = cheminTemporaire(chemin, aleatoire.nextInt(Int.MAX_VALUE))
             disque.openFile(
                 smb(temporaire),
                 EnumSet.of(AccessMask.GENERIC_WRITE, AccessMask.DELETE),
@@ -256,13 +256,29 @@ class SmbSession(private val identites: IdentitesConnues? = null) {
                 SMB2CreateDisposition.FILE_CREATE,
                 EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
             ).use { fichier ->
-                try {
-                    fichier.outputStream.use { it.write(contenu) }
-                    fichier.rename(smb(chemin), true)
-                } catch (erreur: Exception) {
-                    runCatching { fichier.deleteOnClose() }
-                    throw erreur
-                }
+                ecrirePuisRenommer(
+                    { fichier.outputStream.use { it.write(contenu) } },
+                    { fichier.rename(smb(chemin), true) },
+                    { fichier.deleteOnClose() },
+                )
+            }
+        }
+
+        /** Fichier caché du même dossier que la cible. */
+        internal fun cheminTemporaire(chemin: String, tirage: Int): String {
+            val dossier = chemin.substringBeforeLast('/', "")
+            val nom = chemin.substringAfterLast('/')
+            return (if (dossier.isEmpty()) "" else "$dossier/") + ".$nom.${tirage.toString(16)}.tmp"
+        }
+
+        /** La cible n'est touchée qu'une fois tout écrit ; au moindre échec, le temporaire est abandonné. */
+        internal fun ecrirePuisRenommer(ecrireTout: () -> Unit, renommer: () -> Unit, abandonner: () -> Unit) {
+            try {
+                ecrireTout()
+                renommer()
+            } catch (erreur: Exception) {
+                runCatching { abandonner() }
+                throw erreur
             }
         }
 

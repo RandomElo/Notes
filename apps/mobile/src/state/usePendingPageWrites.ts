@@ -12,31 +12,33 @@ import type { PageWrites } from './usePageWrites';
  * en attente.
  */
 export function usePendingPageWrites(chemin: string | null, modeListe: boolean): PageWrites {
-  const { pageEnAttente, ecrireEnAttente } = useNotes();
+  const { pageEnAttente, corpsCree, ecrireEnAttente } = useNotes();
   const corps = chemin === null ? null : (pageEnAttente(chemin)?.corps ?? null);
+  // Partie entre deux rendus, la page reçoit quand même la frappe (`ecrireEnAttente` la redirige).
+  const lire = useCallback((page: string) => pageEnAttente(page)?.corps ?? corpsCree(page), [pageEnAttente, corpsCree]);
 
   const remplacer = useCallback(
     (nouveau: string) => {
-      const avant = chemin === null ? null : (pageEnAttente(chemin)?.corps ?? null);
+      const avant = chemin === null ? null : lire(chemin);
       if (chemin === null || avant === null || nouveau === avant) {
         return false;
       }
       void ecrireEnAttente(chemin, nouveau);
       return true;
     },
-    [chemin, pageEnAttente, ecrireEnAttente],
+    [chemin, lire, ecrireEnAttente],
   );
 
   const appliquer = useCallback(
     (operation: (tr: Transform) => unknown) => {
-      const avant = chemin === null ? null : (pageEnAttente(chemin)?.corps ?? null);
+      const avant = chemin === null ? null : lire(chemin);
       if (avant === null) {
         return false;
       }
       const nouveau = modifierCorps(avant, operation, modeListe);
       return nouveau !== null && remplacer(nouveau);
     },
-    [chemin, pageEnAttente, modeListe, remplacer],
+    [chemin, lire, modeListe, remplacer],
   );
 
   return { corps, appliquer, remplacer };

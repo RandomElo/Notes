@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { lireArbre } from '../vault/tree';
 import { MemoryLocalFs, contexteDeTest } from '../testing/memory-fs';
 import { listerCorbeille, mettreMemoALaCorbeille, restaurerEntree, stockageLocal } from '../trash/trash';
@@ -8,9 +8,11 @@ import {
   dateDuNom,
   estFichierAudio,
   listerMemos,
+  marqueDeMemo,
   nomDeMemo,
   pageDesMemos,
   pageDesMemosMasquee,
+  pagesDesMarques,
   titreDuMemo,
   trouverPageDesMemos,
 } from './memos';
@@ -94,5 +96,33 @@ describe('mémos vocaux', () => {
     expect(pageDesMemosMasquee(['a.m4a'], [memo('a.m4a')])).toBe(true);
     expect(pageDesMemosMasquee(['a.m4a'], [])).toBe(true);
     expect(pageDesMemosMasquee(['a.m4a'], [memo('a.m4a'), memo('b.m4a')])).toBe(false);
+  });
+
+  it('retrouve la page qui porte la marque d’un mémo, et ignore les mémos sans marque', async () => {
+    expect(marqueDeMemo(moment)).toBe('🎤 Mémo vocal du 07/10/2026 à 16:24:05');
+    const fs = MemoryLocalFs.depuis({
+      'Courses/page.md': `---\nid: 0199a0b0-0000-7000-8000-000000000001\ntitle: Courses\ncreated: 2026-10-01T10:00:00.000Z\nupdated: 2026-10-01T10:00:00.000Z\nmode: todo\n---\n- [ ] ${marqueDeMemo(moment)}\n`,
+      'Autre/page.md': '---\nid: 0199a0b0-0000-7000-8000-000000000002\ntitle: Autre\ncreated: 2026-10-01T10:00:00.000Z\nupdated: 2026-10-01T10:00:00.000Z\n---\nrien\n',
+    });
+    const memos = [
+      { nom: nomDeMemo(moment), date: moment },
+      { nom: 'memo-2026-10-08-100000.m4a', date: new Date(2026, 9, 8, 10, 0, 0).getTime() },
+    ];
+    fs.toucher('Courses/page.md', moment);
+    fs.toucher('Autre/page.md', moment);
+    const trouvees = await pagesDesMarques(contexteDeTest(fs), memos);
+    expect([...trouvees]).toEqual([[nomDeMemo(moment), 'Courses']]);
+  });
+
+  it('ne lit que les pages modifiées depuis le plus ancien mémo, à un jour près', async () => {
+    const page = `---\nid: 0199a0b0-0000-7000-8000-000000000001\ntitle: P\ncreated: 2026-10-01T10:00:00.000Z\nupdated: 2026-10-01T10:00:00.000Z\n---\n- [ ] ${marqueDeMemo(moment)}\n`;
+    const fs = MemoryLocalFs.depuis({ 'Ancienne/page.md': page, 'Ancienne/Sous/page.md': page });
+    const jour = 24 * 60 * 60 * 1000;
+    fs.toucher('Ancienne/page.md', moment - 2 * jour);
+    fs.toucher('Ancienne/Sous/page.md', moment - jour / 2);
+    const lire = vi.spyOn(fs, 'lireTexte');
+    const trouvees = await pagesDesMarques(contexteDeTest(fs), [{ nom: nomDeMemo(moment), date: moment }]);
+    expect([...trouvees]).toEqual([[nomDeMemo(moment), 'Ancienne/Sous']]);
+    expect(lire.mock.calls).toEqual([['Ancienne/Sous/page.md']]);
   });
 });
