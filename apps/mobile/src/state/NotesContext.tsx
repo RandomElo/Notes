@@ -25,6 +25,7 @@ import type { Environnement } from '../platform/environment';
 import type { SessionSmb } from '../platform/plugins';
 import { versErreurDistante } from '../platform/smb-remote-fs';
 import { avecPageRecente, cleDuCache, fichierDesReglages, lireReglagesDuTelephone, nomDuTelephone, reglagesVides } from './phone-settings';
+import { aSauvegarder, depuisSauvegarde } from './settings-backup';
 import type { PhoneSettings } from './phone-settings';
 import { avecPagesEnAttente, cheminEnAttente, delaiDeNouvelEssai, envoyerPageEnAttente, estEnAttente, chargerPagesEnAttente, fichierDesPagesEnAttente } from './pending-pages';
 import { garderSiIdentique } from './pages';
@@ -65,6 +66,10 @@ interface NotesValue {
   /** Essaie la connexion avec ce mot de passe ; s'il marche, il est enregistré et une sync part. Rend la session ou lève l'erreur. */
   seConnecter(nas: NasSettings, hoteTailscale: string, motDePasse: string): Promise<SessionSmb>;
   oublierMotDePasse(): Promise<void>;
+  /** Réglages et mot de passe dans un fichier chiffré. Faux : sélecteur fermé. */
+  sauvegarderReglages(phrase: string): Promise<boolean>;
+  /** Reprend un tel fichier. Faux : sélecteur fermé. */
+  restaurerReglages(phrase: string): Promise<boolean>;
   noterPageOuverte(id: string): void;
   /** Un fichier du vault, du cache ou à défaut du NAS. */
   lireFichier(chemin: string): Promise<Uint8Array>;
@@ -460,6 +465,35 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
     definirMotDePasse(false);
   }, [env]);
 
+  const sauvegarderReglages = useCallback(
+    async (phrase: string) => {
+      const { nas: courant, hoteTailscale } = reglagesCourants.current;
+      return courant !== null && env.sauvegarderReglages(phrase, aSauvegarder(courant, hoteTailscale));
+    },
+    [env],
+  );
+
+  const restaurerReglages = useCallback(
+    async (phrase: string) => {
+      const lus = await env.restaurerReglages(phrase);
+      if (lus === null) {
+        return false;
+      }
+      const repris = depuisSauvegarde(lus);
+      if (repris === null) {
+        throw new Error('Les réglages de ce fichier sont invalides.');
+      }
+      await env.deconnecter().catch(() => undefined);
+      bloque.current = false;
+      definirEtat({ genre: 'inconnu' });
+      definirVoie(null);
+      await enregistrerReglages({ ...reglagesCourants.current, ...repris });
+      definirMotDePasse(true);
+      return true;
+    },
+    [env, enregistrerReglages],
+  );
+
   const noterPageOuverte = useCallback(
     (id: string) => {
       if (reglagesCourants.current.recentes[0] !== id) {
@@ -796,6 +830,8 @@ export function NotesProvider({ env, children }: { env: Environnement; children:
     synchroniser,
     seConnecter,
     oublierMotDePasse,
+    sauvegarderReglages,
+    restaurerReglages,
     noterPageOuverte,
     lireFichier,
     datesDesPages,

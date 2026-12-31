@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { StatusPill } from '../components/StatusPill';
 import { BoutonIcone, TopBar } from '../components/TopBar';
+import { BackupSheet } from '../features/settings-backup/BackupSheet';
 import { useNavigation } from '../state/navigation';
 import { useNotes } from '../state/NotesContext';
 import { pagesAplaties } from '../state/pages';
@@ -12,6 +13,7 @@ export function Settings() {
   const { reglages, arbre, voie, oublierMotDePasse } = useNotes();
   const navigation = useNavigation();
   const [confirmer, definirConfirmer] = useState(false);
+  const [sauvegarde, definirSauvegarde] = useState<'sauvegarder' | 'restaurer' | null>(null);
   const nombreDePages = useMemo(() => pagesAplaties(arbre).length, [arbre]);
   const nas = reglages.nas;
 
@@ -55,6 +57,11 @@ export function Settings() {
             )}
           </Groupe>
         )}
+        <Groupe titre="Sauvegarde">
+          <Bouton onClick={() => definirSauvegarde('sauvegarder')}>Sauvegarder mes réglages</Bouton>
+          <Bouton onClick={() => definirSauvegarde('restaurer')}>Restaurer</Bouton>
+        </Groupe>
+        {sauvegarde !== null && <BackupSheet mode={sauvegarde} fermer={() => definirSauvegarde(null)} />}
         <p className="px-3 text-sm text-discret">Notes {__VERSION__}</p>
       </main>
     </div>

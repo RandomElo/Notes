@@ -50,10 +50,23 @@ export interface SmbPlugin {
   supprimer(options: { chemin: string }): Promise<void>;
 }
 
-/** Plugin natif `SecretsPlugin.kt` : savoir si un mot de passe est enregistré, l'effacer. Jamais le lire. */
+/** Ce que la sauvegarde garde en plus du mot de passe, qui reste côté natif. */
+export interface ReglagesSauvegardes {
+  hote: string;
+  hoteTailscale: string;
+  partage: string;
+  dossierVault: string;
+  utilisateur: string;
+}
+
+/** Plugin natif `SecretsPlugin.kt` : savoir si un mot de passe est enregistré, l'effacer, le sauvegarder chiffré. Jamais le lire. */
 export interface SecretsPlugin {
   presence(): Promise<{ present: boolean }>;
   effacer(): Promise<void>;
+  /** Ouvre le sélecteur du système et y écrit les réglages et le mot de passe, chiffrés par la phrase. `fait` faux : sélecteur fermé. */
+  sauvegarder(options: ReglagesSauvegardes & { phrase: string }): Promise<{ fait: boolean }>;
+  /** Relit un tel fichier, range le mot de passe dans le coffre et rend le reste. */
+  restaurer(options: { phrase: string }): Promise<{ fait: boolean; reglages?: ReglagesSauvegardes }>;
 }
 
 /** Plugin natif `RecorderPlugin.kt` : enregistrement d'un mémo vocal (J17), rangé dans le dossier privé `memos`. */

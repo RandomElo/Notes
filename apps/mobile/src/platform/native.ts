@@ -5,7 +5,7 @@ import { CapacitorLocalFs, fichierDeLApplication } from './capacitor-local-fs';
 import { dossierDesMemosEnAttente, dossierDuCache } from './environment';
 import type { Environnement } from './environment';
 import { surOccasionDeSync, reseauPresent } from './network';
-import { Recorder, Smb } from './plugins';
+import { Recorder, Secrets, Smb } from './plugins';
 import { motDePasseEnregistre, oublierMotDePasse } from './secrets';
 import { appel, smbRemoteFs } from './smb-remote-fs';
 
@@ -22,6 +22,8 @@ export function environnementNatif(): Environnement {
     deconnecter: () => Smb.deconnecter(),
     motDePasseEnregistre,
     oublierMotDePasse,
+    sauvegarderReglages: async (phrase, reglages) => (await Secrets.sauvegarder({ ...reglages, phrase })).fait,
+    restaurerReglages: async (phrase) => (await Secrets.restaurer({ phrase })).reglages ?? null,
     reseauPresent,
     surOccasionDeSync,
     async ouvrirLien(adresse) {

@@ -6,6 +6,7 @@ Règle : aucun identifiant n'est écrit en clair sur le disque, ni dans le vault
 
 - Desktop : `safeStorage` d'Electron, qui s'appuie sur le trousseau du système (`libsecret`, KWallet). Sans trousseau disponible, Electron retomberait sur un stockage non chiffré (backend `basic_text`) : l'app le détecte, refuse d'enregistrer le secret, le garde en mémoire le temps de la session et le redemande au lancement suivant. Le mot de passe enregistré n'est pas réutilisé vers une autre adresse ou un autre compte : si l'un des deux change, il faut le ressaisir.
 - Android : clé générée dans l'Android Keystore, qui chiffre le mot de passe SMB stocké dans le stockage privé de l'app. Seul ce secret est concerné.
+- Android, sauvegarde des réglages : un fichier choisi par le sélecteur du système contient la connexion au NAS et le mot de passe, chiffrés en AES-256-GCM par une clé tirée d’une phrase de passe (PBKDF2-HMAC-SHA256, 600 000 tours, 12 caractères au moins). Chiffrement et relecture sont natifs : le mot de passe ne passe pas par la WebView.
 - Les secrets ne quittent jamais le processus qui en a besoin : sur desktop ils restent dans le main, le renderer ne les reçoit pas. Le mot de passe SMB est transmis au binaire compagnon par son entrée standard, jamais en argument de ligne de commande (visible dans `ps`) ni par variable d'environnement, et le compagnon ne l'écrit nulle part.
 - Rien de sensible dans les messages d'erreur ni dans les logs : ni mot de passe, ni clé, ni en-tête d'autorisation.
 

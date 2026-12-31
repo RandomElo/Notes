@@ -1,5 +1,5 @@
 import type { LocalFs, NasSettings, RemoteFs } from '@notes/core';
-import type { ReglagesSmb, SessionSmb } from './plugins';
+import type { ReglagesSauvegardes, ReglagesSmb, SessionSmb } from './plugins';
 
 /**
  * Tout ce que l'application demande à la plateforme. Sur le téléphone, les
@@ -17,6 +17,10 @@ export interface Environnement {
   deconnecter(): Promise<void>;
   motDePasseEnregistre(): Promise<boolean>;
   oublierMotDePasse(): Promise<void>;
+  /** Fichier chiffré des réglages et du mot de passe, choisi par le sélecteur du système. Faux : sélecteur fermé. */
+  sauvegarderReglages(phrase: string, reglages: ReglagesSauvegardes): Promise<boolean>;
+  /** Null : sélecteur fermé. Le mot de passe est alors déjà dans le coffre. */
+  restaurerReglages(phrase: string): Promise<ReglagesSauvegardes | null>;
   /** Faux quand le téléphone n'a aucun réseau. */
   reseauPresent(): Promise<boolean>;
   /** Abonne aux retours au premier plan et aux changements de réseau. Rend le désabonnement. */

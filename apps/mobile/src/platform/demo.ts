@@ -71,6 +71,9 @@ export async function environnementDeDemo(): Promise<Environnement> {
     async oublierMotDePasse() {
       enregistre = false;
     },
+    // Démonstration : aucun fichier, le sélecteur est « fermé » à la restauration.
+    sauvegarderReglages: async () => true,
+    restaurerReglages: async () => null,
     reseauPresent: async () => true,
     surOccasionDeSync: () => () => undefined,
     async ouvrirLien(adresse) {

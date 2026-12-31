@@ -3,8 +3,10 @@ import { ArrowLeft } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { BoutonIcone, TopBar } from '../components/TopBar';
+import { BackupSheet } from '../features/settings-backup/BackupSheet';
 import { versErreurDistante } from '../platform/smb-remote-fs';
 import { useNotes } from '../state/NotesContext';
+import { hoteParDefaut } from '../state/settings-backup';
 
 const messages: Partial<Record<RemoteFsErrorCode, string>> = {
   injoignable: 'Le NAS ne répond pas. Vérifie l’adresse, et que le téléphone est sur le même réseau que lui.',
@@ -19,10 +21,11 @@ const messages: Partial<Record<RemoteFsErrorCode, string>> = {
 export function Connection({ retour }: { retour?: () => void }) {
   const { reglages, seConnecter } = useNotes();
   const [champs, definirChamps] = useState<NasSettings & { hoteTailscale: string }>({
-    ...(reglages.nas ?? { hote: '', partage: '', utilisateur: '', dossierVault: '' }),
+    ...(reglages.nas ?? { hote: hoteParDefaut, partage: '', utilisateur: '', dossierVault: '' }),
     hoteTailscale: reglages.hoteTailscale,
   });
   const [motDePasse, definirMotDePasse] = useState('');
+  const [restauration, definirRestauration] = useState(false);
   const [envoi, definirEnvoi] = useState(false);
   const [erreur, definirErreur] = useState<string | null>(null);
 
@@ -78,7 +81,7 @@ export function Connection({ retour }: { retour?: () => void }) {
       />
       <form onSubmit={(evenement) => void envoyer(evenement)} className="marge-bas space-y-5 px-5 pt-2 pb-10">
         <p className="text-sm text-discret">Le téléphone lit une copie des pages, gardée pour la consultation sans réseau, et la met à jour depuis le NAS.</p>
-        {champ('hote', 'Adresse du NAS', 'Son adresse sur le réseau de la maison, essayée d’abord.', { placeholder: '192.168.1.10' })}
+        {champ('hote', 'Adresse du NAS', 'Son adresse sur le réseau de la maison, essayée d’abord.', { placeholder: hoteParDefaut })}
         {champ('hoteTailscale', 'Adresse Tailscale du NAS', 'Essayée quand l’adresse de la maison ne répond pas tout de suite, par exemple dehors. Vide si tu n’utilises pas Tailscale.', {
           placeholder: '100.64.0.1 ou nas.example.ts.net',
           facultatif: true,
@@ -106,7 +109,13 @@ export function Connection({ retour }: { retour?: () => void }) {
         >
           {envoi ? 'Connexion…' : 'Se connecter'}
         </button>
+        {retour === undefined && (
+          <button type="button" onClick={() => definirRestauration(true)} className="h-12 w-full rounded-lg outline-none active:bg-texte/10 focus-visible:bg-texte/15">
+            Restaurer mes réglages
+          </button>
+        )}
       </form>
+      {restauration && <BackupSheet mode="restaurer" fermer={() => definirRestauration(false)} />}
     </div>
   );
 }
